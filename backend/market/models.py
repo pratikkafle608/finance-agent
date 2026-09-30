@@ -32,6 +32,9 @@ class NewsItem(models.Model):
     source = models.CharField(max_length=150, blank=True)
     published_at = models.DateTimeField(null=True, blank=True)
     summary = models.CharField(max_length=500, blank=True)
+    # Times the model produced no usable headline; capped so one bad article
+    # isn't retried forever (Ollama being unreachable doesn't count).
+    summary_attempts = models.PositiveSmallIntegerField(default=0)
     fetched_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

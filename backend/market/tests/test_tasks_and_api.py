@@ -40,6 +40,13 @@ class TaskTests(TestCase):
         tasks.refresh_symbol(self.watched.id)
         delay.assert_not_called()
 
+    @mock.patch.object(tasks.summarize_news_task, "apply_async")
+    def test_enqueue_reports_success_and_failure(self, delay):
+        self.assertTrue(tasks.enqueue(tasks.summarize_news_task))
+        delay.side_effect = ConnectionRefusedError("redis down")
+        with self.assertLogs("market.tasks", "WARNING"):
+            self.assertFalse(tasks.enqueue(tasks.summarize_news_task))
+
     @mock.patch.object(tasks.summarize_news_task, "delay")
     @mock.patch.object(tasks, "ingest_symbol", return_value={"quote": {}, "news_created": 3})
     def test_refresh_symbol_queues_summarization(self, _, delay):
@@ -47,7 +54,7 @@ class TaskTests(TestCase):
         delay.assert_called_once()
 
 
-@mock.patch.object(views.refresh_symbol, "delay")
+@mock.patch.object(views.refresh_symbol, "apply_async")
 class WatchlistApiTests(APITestCase):
     def setUp(self):
         self.alice = get_user_model().objects.create_user("alice")
@@ -67,7 +74,7 @@ class WatchlistApiTests(APITestCase):
         response = self.client.post("/api/market/watchlist/", {"symbol_id": self.aapl.id}, format="json")
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["symbol"]["ticker"], "AAPL")
-        delay.assert_called_once_with(self.aapl.id)
+        delay.assert_called_once_with(args=(self.aapl.id,), retry=False)
 
     def test_add_by_ticker_creates_symbol(self, delay):
         def fake_lookup(ticker):
@@ -78,6 +85,14 @@ class WatchlistApiTests(APITestCase):
         self.assertEqual(response.status_code, 201, response.json())
         lookup.assert_called_once_with("msft")
         self.assertTrue(WatchlistItem.objects.filter(owner=self.alice, symbol__ticker="MSFT").exists())
+
+    def test_broker_outage_still_saves_and_returns_201(self, delay):
+        delay.side_effect = ConnectionRefusedError("redis down")
+        with self.assertLogs("market.tasks", "WARNING") as logs:
+            response = self.client.post("/api/market/watchlist/", {"symbol_id": self.aapl.id}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(WatchlistItem.objects.filter(owner=self.alice, symbol=self.aapl).exists())
+        self.assertIn("could not queue market.tasks.refresh_symbol", logs.output[0])
 
     def test_unknown_ticker_is_rejected(self, delay):
         with mock.patch("market.serializers.get_or_create_symbol", return_value=None):
@@ -107,7 +122,7 @@ class WatchlistApiTests(APITestCase):
         response = self.client.get(f"/api/market/symbols/{self.aapl.id}/news/")
         self.assertEqual([(n["title"], n["summary"]) for n in response.json()], [("Title", "Header.")])
 
-    @mock.patch.object(views.summarize_news_task, "delay")
+    @mock.patch.object(views.summarize_news_task, "apply_async")
     @mock.patch.object(views, "ingest_symbol", return_value={"quote": {"price": 1.0}, "news_created": 2})
     def test_symbol_refresh_queues_summarization(self, ingest_symbol, summarize_delay, _):
         response = self.client.post(f"/api/market/symbols/{self.aapl.id}/refresh/")

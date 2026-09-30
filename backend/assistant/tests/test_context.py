@@ -136,7 +136,7 @@ class MarketContextTests(TestCase):
         build_context(self.user, MARKET)
         refresh_quote.assert_called_once()
 
-    @mock.patch.object(context.summarize_news_task, "delay")
+    @mock.patch.object(context.summarize_news_task, "apply_async")
     @mock.patch.object(context, "ingest_symbol", return_value={"quote": {}, "news_created": 2})
     @mock.patch.object(context, "get_or_create_symbol")
     def test_new_ticker_is_looked_up_and_ingested_for_signed_in_user(self, lookup, ingest_symbol, delay):

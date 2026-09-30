@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from .models import Symbol, WatchlistItem
 from .serializers import NewsItemSerializer, SymbolSerializer, WatchlistItemSerializer
 from .services.ingest import ingest_symbol
-from .tasks import refresh_symbol, summarize_news_task
+from .tasks import enqueue, refresh_symbol, summarize_news_task
 
 
 class SymbolViewSet(viewsets.ReadOnlyModelViewSet):
@@ -18,7 +18,7 @@ class SymbolViewSet(viewsets.ReadOnlyModelViewSet):
         symbol = self.get_object()
         result = ingest_symbol(symbol)
         if result["news_created"]:
-            summarize_news_task.delay()
+            enqueue(summarize_news_task)
         return Response(
             {
                 "symbol": SymbolSerializer(symbol).data,
@@ -44,4 +44,4 @@ class WatchlistItemViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         item = serializer.save(owner=self.request.user)
         # Pull price + news right away for a newly watched symbol.
-        refresh_symbol.delay(item.symbol_id)
+        enqueue(refresh_symbol, item.symbol_id)

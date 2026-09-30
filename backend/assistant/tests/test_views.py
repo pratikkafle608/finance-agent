@@ -82,6 +82,47 @@ class ChatViewTests(TestCase):
         self.assertIn("- Checking (Checking): 2400.00 USD", prompt)
         self.assertTrue(prompt.endswith("### Question\nWhat's my balance?"))
 
+    async def stream_with(self, handler):
+        with fake_ollama(handler):
+            _, events = await self.chat({"message": "what is inflation"})
+        return events
+
+    async def test_ollama_error_line_mid_stream(self):
+        def handler(request):
+            lines = [json.dumps({"response": "Partial ", "done": False}), json.dumps({"error": "out of memory"})]
+            return httpx.Response(200, content="\n".join(lines).encode())
+
+        events = await self.stream_with(handler)
+        # Whatever the model produced before failing is still delivered.
+        self.assertEqual("".join(d["token"] for e, d in events if e == "message"), "Partial ")
+        self.assertEqual([event for event, _ in events][-2:], ["error", "done"])
+        self.assertEqual(events[-2][1]["error"], "out of memory")
+
+    async def test_ollama_error_status(self):
+        def handler(request):
+            return httpx.Response(404, json={"error": "model 'deepseek-r1:1.5b' not found"})
+
+        events = await self.stream_with(handler)
+        self.assertEqual([event for event, _ in events], ["meta", "error", "done"])
+        self.assertEqual(events[1][1]["error"], "model server returned 404: model 'deepseek-r1:1.5b' not found")
+
+    async def test_unreachable_ollama(self):
+        def handler(request):
+            raise httpx.ConnectError("refused")
+
+        with self.assertLogs("assistant.views", "WARNING"):
+            events = await self.stream_with(handler)
+        self.assertEqual([event for event, _ in events], ["meta", "error", "done"])
+        self.assertEqual(events[1][1]["error"], "model server unavailable (ConnectError)")
+
+    async def test_stream_ending_without_done_flag_still_sends_done(self):
+        def handler(request):
+            return httpx.Response(200, content=json.dumps({"response": "Cut off", "done": False}).encode())
+
+        events = await self.stream_with(handler)
+        self.assertEqual(events[-1], ("done", {}))
+        self.assertEqual("".join(d["token"] for e, d in events if e == "message"), "Cut off")
+
     async def test_rejects_invalid_json(self):
         response, _ = await self.chat(None, raw="{not json")
         self.assertEqual(response.status_code, 400)

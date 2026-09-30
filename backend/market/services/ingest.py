@@ -1,8 +1,13 @@
+import logging
 from datetime import datetime, timezone
 
 from ..models import NewsItem, Symbol
 from .market_data import fetch_article_text, fetch_news, fetch_profile, fetch_quote, normalize_news_item
-from .summarize import summarize_news
+from .summarize import SummarizationUnavailable, summarize_news
+
+logger = logging.getLogger(__name__)
+
+MAX_SUMMARY_ATTEMPTS = 3
 
 _ASSET_TYPES = {
     "EQUITY": Symbol.AssetType.STOCK,
@@ -76,11 +81,14 @@ def ingest_symbol(symbol: Symbol, news_limit: int = 5) -> dict:
 
 def summarize_news_item(item: NewsItem) -> bool:
     """Condenses one stored article into a one-sentence headline. Returns
-    False (leaving the item pending for a later retry) if the model failed.
+    False and counts an attempt if the model produced nothing usable;
+    raises SummarizationUnavailable (counting nothing) if Ollama failed.
     """
     body = fetch_article_text(item.url)
     headline = summarize_news(item.title, body)
     if not headline:
+        item.summary_attempts += 1
+        item.save(update_fields=["summary_attempts"])
         return False
     item.summary = headline[:500]
     item.save(update_fields=["summary"])
@@ -88,6 +96,19 @@ def summarize_news_item(item: NewsItem) -> bool:
 
 
 def summarize_pending_news(limit: int = 10) -> int:
-    """Summarizes the newest not-yet-summarized items, at most `limit` per call."""
-    pending = NewsItem.objects.filter(summary="").order_by("-published_at", "-fetched_at")[:limit]
-    return sum(summarize_news_item(item) for item in pending)
+    """Summarizes the newest pending items, at most `limit` per call. Items
+    that failed MAX_SUMMARY_ATTEMPTS times are left to show their title.
+    """
+    pending = NewsItem.objects.filter(summary="", summary_attempts__lt=MAX_SUMMARY_ATTEMPTS).order_by(
+        "-published_at", "-fetched_at"
+    )[:limit]
+    summarized = 0
+    for item in pending:
+        try:
+            summarized += summarize_news_item(item)
+        except SummarizationUnavailable:
+            # Every remaining item would fail the same way; the next scheduled
+            # run retries them without having burned their attempts.
+            logger.warning("Ollama unavailable; pausing news summarization", exc_info=True)
+            break
+    return summarized
