@@ -1,0 +1,96 @@
+import re
+
+from django.conf import settings
+from django.db import models
+
+
+class Category(models.Model):
+    class Kind(models.TextChoices):
+        INCOME = "income", "Income"
+        EXPENSE = "expense", "Expense"
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="categories")
+    name = models.CharField(max_length=100)
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.EXPENSE)
+    parent = models.ForeignKey("self", on_delete=models.CASCADE, null=True, blank=True, related_name="children")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name"]
+        unique_together = ["owner", "parent", "name"]
+        verbose_name_plural = "categories"
+
+    def __str__(self):
+        return self.name
+
+
+class CategorizationRule(models.Model):
+    class MatchType(models.TextChoices):
+        CONTAINS = "contains", "Contains"
+        REGEX = "regex", "Regex"
+
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="categorization_rules"
+    )
+    category = models.ForeignKey(Category, on_delete=models.CASCADE, related_name="rules")
+    match_type = models.CharField(max_length=10, choices=MatchType.choices, default=MatchType.CONTAINS)
+    pattern = models.CharField(max_length=255)
+    priority = models.PositiveIntegerField(default=100)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["priority", "id"]
+
+    def __str__(self):
+        return f"{self.pattern} -> {self.category}"
+
+    def matches(self, description: str) -> bool:
+        if self.match_type == self.MatchType.REGEX:
+            try:
+                return re.search(self.pattern, description, re.IGNORECASE) is not None
+            except re.error:
+                return False
+        return self.pattern.lower() in description.lower()
+
+
+class Transaction(models.Model):
+    class Source(models.TextChoices):
+        MANUAL = "manual", "Manual"
+        CSV_IMPORT = "csv_import", "CSV Import"
+
+    account = models.ForeignKey("accounts.Account", on_delete=models.CASCADE, related_name="transactions")
+    date = models.DateField()
+    description = models.CharField(max_length=255)
+    merchant = models.CharField(max_length=255, blank=True)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    category = models.ForeignKey(
+        Category, on_delete=models.SET_NULL, null=True, blank=True, related_name="transactions"
+    )
+    source = models.CharField(max_length=20, choices=Source.choices, default=Source.MANUAL)
+    import_hash = models.CharField(max_length=64, blank=True, null=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-date", "-id"]
+        # NULL import_hash (manual entries) are exempt: SQL treats every NULL
+        # as distinct from every other NULL in a unique index, so this only
+        # rejects genuine re-imports of the same CSV row.
+        unique_together = ["account", "import_hash"]
+
+    def __str__(self):
+        return f"{self.date} {self.description} {self.amount}"
+
+
+class Budget(models.Model):
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="budgets")
+    category = models.ForeignKey(Category, on_delete=models.CASCADE, related_name="budgets")
+    month = models.DateField(help_text="First day of the budgeted month")
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+
+    class Meta:
+        ordering = ["-month"]
+        unique_together = ["owner", "category", "month"]
+
+    def __str__(self):
+        return f"{self.category} {self.month:%Y-%m}: {self.amount}"
