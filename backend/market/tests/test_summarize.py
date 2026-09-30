@@ -4,7 +4,12 @@ import httpx
 from django.test import SimpleTestCase
 
 from market.services import summarize
-from market.services.summarize import MAX_HEADLINE_CHARS, clean_headline, summarize_news
+from market.services.summarize import (
+    MAX_HEADLINE_CHARS,
+    SummarizationUnavailable,
+    clean_headline,
+    summarize_news,
+)
 
 
 class CleanHeadlineTests(SimpleTestCase):
@@ -53,13 +58,18 @@ class SummarizeNewsTests(SimpleTestCase):
         self.assertIn("Article: Only a title", post.call_args.kwargs["json"]["prompt"])
 
     @mock.patch.object(summarize.httpx, "post")
-    def test_ollama_failure_returns_empty_string(self, post):
-        post.side_effect = httpx.ConnectError("refused")
-        with self.assertLogs("market.services.summarize", "WARNING"):
-            self.assertEqual(summarize_news("Title", "Body"), "")
+    def test_empty_model_output_returns_empty_string(self, post):
+        post.return_value = ollama_response({"response": "<think>only reasoning</think>\n  "})
+        self.assertEqual(summarize_news("Title", "Body"), "")
 
     @mock.patch.object(summarize.httpx, "post")
-    def test_ollama_error_status_returns_empty_string(self, post):
+    def test_unreachable_ollama_raises_unavailable(self, post):
+        post.side_effect = httpx.ConnectError("refused")
+        with self.assertRaises(SummarizationUnavailable):
+            summarize_news("Title", "Body")
+
+    @mock.patch.object(summarize.httpx, "post")
+    def test_ollama_error_status_raises_unavailable(self, post):
         post.return_value = ollama_response({"error": "model not found"}, status=404)
-        with self.assertLogs("market.services.summarize", "WARNING"):
-            self.assertEqual(summarize_news("Title", "Body"), "")
+        with self.assertRaises(SummarizationUnavailable):
+            summarize_news("Title", "Body")

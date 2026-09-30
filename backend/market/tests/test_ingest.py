@@ -7,12 +7,14 @@ from django.test import TestCase
 from market.models import NewsItem, Symbol
 from market.services import ingest
 from market.services.ingest import (
+    MAX_SUMMARY_ATTEMPTS,
     get_or_create_symbol,
     ingest_symbol,
     refresh_quote,
     summarize_news_item,
     summarize_pending_news,
 )
+from market.services.summarize import SummarizationUnavailable
 
 QUOTE = {"price": 110.123456, "previous_close": 100.0, "change": 10.123456, "change_percent": 10.123456, "currency": "USD"}
 
@@ -112,10 +114,30 @@ class SummarizeTests(TestCase):
 
     @mock.patch.object(ingest, "summarize_news", return_value="")
     @mock.patch.object(ingest, "fetch_article_text", return_value="")
-    def test_failed_summary_stays_pending(self, *_):
+    def test_failed_summary_stays_pending_and_counts_an_attempt(self, *_):
         self.assertFalse(summarize_news_item(self.older))
         self.older.refresh_from_db()
-        self.assertEqual(self.older.summary, "")
+        self.assertEqual((self.older.summary, self.older.summary_attempts), ("", 1))
+
+    @mock.patch.object(ingest, "summarize_news", return_value="")
+    @mock.patch.object(ingest, "fetch_article_text", return_value="")
+    def test_items_stop_being_retried_after_max_attempts(self, _, summarize_news):
+        for _attempt in range(MAX_SUMMARY_ATTEMPTS):
+            summarize_pending_news()
+        self.assertEqual(summarize_news.call_count, 2 * MAX_SUMMARY_ATTEMPTS)
+        summarize_news.reset_mock()
+        self.assertEqual(summarize_pending_news(), 0)
+        summarize_news.assert_not_called()
+
+    @mock.patch.object(ingest, "summarize_news", side_effect=SummarizationUnavailable("refused"))
+    @mock.patch.object(ingest, "fetch_article_text", return_value="")
+    def test_ollama_outage_pauses_batch_without_burning_attempts(self, _, summarize_news):
+        with self.assertLogs("market.services.ingest", "WARNING"):
+            self.assertEqual(summarize_pending_news(), 0)
+        summarize_news.assert_called_once()
+        self.assertEqual(
+            list(NewsItem.objects.filter(summary="").values_list("summary_attempts", flat=True)), [0, 0]
+        )
 
     @mock.patch.object(ingest, "summarize_news", return_value="Header.")
     @mock.patch.object(ingest, "fetch_article_text", return_value="")

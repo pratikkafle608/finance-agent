@@ -1,4 +1,3 @@
-import logging
 import re
 
 import httpx
@@ -6,7 +5,6 @@ from django.conf import settings
 
 from assistant.think import ThinkTagFilter
 
-logger = logging.getLogger(__name__)
 
 MAX_HEADLINE_CHARS = 200
 
@@ -37,10 +35,15 @@ def clean_headline(text: str) -> str:
     return headline
 
 
+class SummarizationUnavailable(Exception):
+    """Ollama couldn't be reached or errored; not the article's fault."""
+
+
 def summarize_news(title: str, body: str) -> str:
     """One-sentence headline for a news item via the configured Ollama model
     (deepseek-r1:1.5b by default), with its <think> reasoning stripped out.
-    Returns "" if Ollama is unreachable so the item can be retried later.
+    Returns "" if the model produced nothing usable, and raises
+    SummarizationUnavailable if Ollama itself failed.
     """
     prompt = _PROMPT_TEMPLATE.format(title=title, body=body or title)
     url = f"{settings.OLLAMA_HOST}/api/generate"
@@ -60,9 +63,8 @@ def summarize_news(title: str, body: str) -> str:
         )
         response.raise_for_status()
         raw_text = response.json().get("response", "")
-    except httpx.HTTPError:
-        logger.warning("Ollama summarization failed", exc_info=True)
-        return ""
+    except httpx.HTTPError as exc:
+        raise SummarizationUnavailable(str(exc)) from exc
 
     think_filter = ThinkTagFilter()
     return clean_headline(think_filter.feed(raw_text) + think_filter.flush())

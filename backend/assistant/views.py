@@ -1,4 +1,5 @@
 import json
+import logging
 
 import httpx
 from asgiref.sync import sync_to_async
@@ -13,6 +14,8 @@ from .context import build_context
 from .intent import classify_intent, extract_tickers
 from .think import ThinkTagFilter
 
+logger = logging.getLogger(__name__)
+
 SYSTEM_PREAMBLE = (
     "You are a personal finance assistant. The context below holds the user's "
     "own financial records and, where relevant, current market quotes and news "
@@ -26,6 +29,14 @@ SYSTEM_PREAMBLE = (
 
 def _known_tickers() -> frozenset:
     return frozenset(Symbol.objects.values_list("ticker", flat=True))
+
+
+def _ollama_error(raw: str) -> str:
+    """Ollama reports failures as {"error": "..."}; fall back to the raw body."""
+    try:
+        return str(json.loads(raw)["error"])
+    except (ValueError, KeyError, TypeError):
+        return raw[:200]
 
 
 @require_GET
@@ -75,21 +86,40 @@ async def chat(request):
         think_filter = ThinkTagFilter()
         url = f"{settings.OLLAMA_HOST}/api/generate"
         body = {"model": settings.OLLAMA_MODEL, "prompt": prompt, "stream": True}
+        error = None
 
-        async with httpx.AsyncClient(timeout=None) as client:
-            async with client.stream("POST", url, json=body) as response:
-                async for line in response.aiter_lines():
-                    if not line:
-                        continue
-                    data = json.loads(line)
-                    visible = think_filter.feed(data.get("response", ""))
-                    if visible:
-                        yield f"data: {json.dumps({'token': visible})}\n\n"
-                    if data.get("done"):
-                        tail = think_filter.flush()
-                        if tail:
-                            yield f"data: {json.dumps({'token': tail})}\n\n"
-                        yield "event: done\ndata: {}\n\n"
+        try:
+            async with httpx.AsyncClient(timeout=None) as client:
+                async with client.stream("POST", url, json=body) as response:
+                    if response.status_code != 200:
+                        raw = (await response.aread()).decode(errors="replace")
+                        error = f"model server returned {response.status_code}: {_ollama_error(raw)}"
+                    else:
+                        async for line in response.aiter_lines():
+                            if not line:
+                                continue
+                            data = json.loads(line)
+                            if "error" in data:
+                                error = str(data["error"])
+                                break
+                            visible = think_filter.feed(data.get("response", ""))
+                            if visible:
+                                yield f"data: {json.dumps({'token': visible})}\n\n"
+                            if data.get("done"):
+                                break
+        except (httpx.HTTPError, json.JSONDecodeError) as exc:
+            logger.warning("chat stream from Ollama failed", exc_info=True)
+            error = f"model server unavailable ({type(exc).__name__})"
+
+        # Always end the stream the same way: any text still held back, then
+        # the error (if the model failed partway), then done, so clients can
+        # stop waiting.
+        tail = think_filter.flush()
+        if tail:
+            yield f"data: {json.dumps({'token': tail})}\n\n"
+        if error:
+            yield f"event: error\ndata: {json.dumps({'error': error})}\n\n"
+        yield "event: done\ndata: {}\n\n"
 
     response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
     response["Cache-Control"] = "no-cache"

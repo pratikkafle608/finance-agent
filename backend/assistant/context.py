@@ -8,7 +8,7 @@ from accounts.models import Account
 from budget.models import Budget, Transaction
 from market.models import Symbol
 from market.services.ingest import get_or_create_symbol, ingest_symbol, refresh_quote
-from market.tasks import summarize_news_task
+from market.tasks import enqueue, summarize_news_task
 
 from .intent import (
     ACCOUNT_BALANCE,
@@ -116,7 +116,7 @@ def _resolve_symbols(user, tickers) -> list[Symbol]:
             # now, and summarize them in the background for next time.
             try:
                 if ingest_symbol(symbol)["news_created"]:
-                    summarize_news_task.delay()
+                    enqueue(summarize_news_task)
             except Exception:
                 logger.warning("live ingest failed for %s", ticker, exc_info=True)
         symbols.append(symbol)

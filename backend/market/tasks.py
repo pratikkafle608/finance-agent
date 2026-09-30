@@ -8,6 +8,21 @@ from .services.ingest import ingest_symbol, summarize_pending_news
 logger = logging.getLogger(__name__)
 
 
+def enqueue(task, *args) -> bool:
+    """Queues a background task from a web request. Background refreshes are
+    best-effort, so a broker outage (Redis down) is logged rather than
+    turning an otherwise successful request into a 500.
+    """
+    try:
+        # No publish retries: Celery's default retry/backoff holds the
+        # request open for well over a minute when the broker is down.
+        task.apply_async(args=args, retry=False)
+    except Exception:
+        logger.warning("could not queue %s; is the Celery broker up?", task.name, exc_info=True)
+        return False
+    return True
+
+
 @shared_task
 def refresh_symbol(symbol_id: int) -> dict:
     symbol = Symbol.objects.get(id=symbol_id)

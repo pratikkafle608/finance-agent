@@ -108,6 +108,10 @@ CORS_ALLOWED_ORIGINS = env.list(
 REDIS_URL = env("REDIS_URL", default="redis://redis:6379/0")
 CELERY_BROKER_URL = REDIS_URL
 CELERY_RESULT_BACKEND = REDIS_URL
+# Every task is fire-and-forget; storing results would also make each
+# publish first connect to the result backend, which retries for ~2 minutes
+# when Redis is down.
+CELERY_TASK_IGNORE_RESULT = True
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
