@@ -1,0 +1,86 @@
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 384m
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL}
+    deploy:
+      resources:
+        limits:
+          memory: 5g
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      ollama:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+  celery_worker:
+    build: ./backend
+    command: celery -A config worker -l info --concurrency=2
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      - backend
+      - redis
+    deploy:
+      resources:
+        limits:
+          memory: 768m
+
+  celery_beat:
+    build: ./backend
+    command: celery -A config beat -l info
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      - backend
+      - redis
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
+volumes:
+  mysql_data:
+  ollama_data:
