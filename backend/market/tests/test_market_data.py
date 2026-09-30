@@ -125,3 +125,24 @@ class FetchArticleTextTests(SimpleTestCase):
     def test_http_error_returns_empty_string(self):
         with self.fake_get(status=403), self.assertLogs("market.services.market_data", "WARNING"):
             self.assertEqual(fetch_article_text("https://example.com/article"), "")
+
+
+class FetchHistoryTests(SimpleTestCase):
+    @mock.patch.object(market_data.yf, "Ticker")
+    def test_returns_closes_oldest_first_skipping_gaps(self, ticker):
+        import pandas as pd
+
+        index = pd.to_datetime(["2026-09-01", "2026-09-02", "2026-09-03"]).tz_localize("UTC")
+        ticker.return_value.history.return_value = pd.DataFrame({"Close": [100.123456, None, 101.5]}, index=index)
+        points = market_data.fetch_history("AAPL", "1mo")
+        ticker.return_value.history.assert_called_once_with(period="1mo", interval="1d")
+        self.assertEqual(points, [
+            {"t": "2026-09-01T00:00:00+00:00", "close": 100.1235},
+            {"t": "2026-09-03T00:00:00+00:00", "close": 101.5},
+        ])
+
+    @mock.patch.object(market_data.yf, "Ticker")
+    def test_failure_returns_empty_list(self, ticker):
+        ticker.return_value.history.side_effect = RuntimeError("rate limited")
+        with self.assertLogs("market.services.market_data", "WARNING"):
+            self.assertEqual(market_data.fetch_history("AAPL", "5d"), [])

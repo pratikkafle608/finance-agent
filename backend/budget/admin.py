@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Budget, Category, CategorizationRule, Transaction
+from .models import Budget, Category, CategorizationRule, Goal, Transaction
 
 
 @admin.register(Category)
@@ -29,3 +29,9 @@ class TransactionAdmin(admin.ModelAdmin):
 class BudgetAdmin(admin.ModelAdmin):
     list_display = ["category", "owner", "month", "amount"]
     list_filter = ["month"]
+
+
+@admin.register(Goal)
+class GoalAdmin(admin.ModelAdmin):
+    list_display = ["name", "owner", "saved_amount", "target_amount", "target_date"]
+    search_fields = ["name"]

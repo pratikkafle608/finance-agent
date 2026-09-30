@@ -1,0 +1,88 @@
+export type User = { id: number; username: string; first_name: string; is_staff: boolean };
+
+export type AccountType = "checking" | "savings" | "credit_card" | "investment" | "cash" | "other";
+
+export type Account = {
+  id: number;
+  name: string;
+  institution: string;
+  account_type: AccountType;
+  currency: string;
+  current_balance: string;
+  is_active: boolean;
+};
+
+export type Category = { id: number; name: string; kind: "income" | "expense"; parent: number | null };
+
+export type Rule = {
+  id: number;
+  category: number;
+  match_type: "contains" | "regex";
+  pattern: string;
+  priority: number;
+  is_active: boolean;
+};
+
+export type Transaction = {
+  id: number;
+  account: number;
+  date: string;
+  description: string;
+  merchant: string;
+  amount: string;
+  category: number | null;
+  source: "manual" | "csv_import";
+};
+
+export type Budget = { id: number; category: number; month: string; amount: string };
+
+export type Goal = {
+  id: number;
+  name: string;
+  target_amount: string;
+  saved_amount: string;
+  target_date: string | null;
+  progress_percent: number;
+};
+
+export type ImportResult = { created: number; duplicates: number; categorized: number; errors: string[] };
+
+export type Insights = {
+  month: string;
+  income: string;
+  expenses: string;
+  net: string;
+  previous_month_expenses: string;
+  by_category: { category_id: number | null; name: string; total: string; count: number; budget: string | null }[];
+  budgets: { category_id: number; name: string; budgeted: string; spent: string; over: boolean }[];
+  daily: { date: string; expenses: string }[];
+  trend: { month: string; income: string; expenses: string }[];
+  top_merchants: { description: string; total: string; count: number }[];
+};
+
+export type SymbolQuote = {
+  id: number;
+  ticker: string;
+  name: string;
+  asset_type: "stock" | "etf" | "crypto" | "index";
+  currency: string;
+  last_price: string | null;
+  last_price_change: string | null;
+  last_price_change_percent: string | null;
+  last_quote_at: string | null;
+};
+
+export type WatchlistItem = { id: number; symbol: SymbolQuote; notes: string; added_at: string };
+
+export type NewsItem = {
+  id: number;
+  title: string;
+  url: string;
+  source: string;
+  published_at: string | null;
+  summary: string;
+};
+
+export type HistoryRange = "5d" | "1mo" | "6mo" | "1y";
+
+export type PriceHistory = { ticker: string; range: HistoryRange; points: { t: string; close: number }[] };

@@ -82,6 +82,24 @@ class Transaction(models.Model):
         return f"{self.date} {self.description} {self.amount}"
 
 
+class Goal(models.Model):
+    """A savings target (emergency fund, vacation, down payment...)."""
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="goals")
+    name = models.CharField(max_length=100)
+    target_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    saved_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    target_date = models.DateField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["target_date", "name"]
+        unique_together = ["owner", "name"]
+
+    def __str__(self):
+        return f"{self.name}: {self.saved_amount}/{self.target_amount}"
+
+
 class Budget(models.Model):
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="budgets")
     category = models.ForeignKey(Category, on_delete=models.CASCADE, related_name="budgets")

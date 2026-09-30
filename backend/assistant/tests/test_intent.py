@@ -27,6 +27,7 @@ class ClassifyIntentTests(SimpleTestCase):
             "Is my portfolio too risky?",
             "When can I retire?",
             "How do I pay off my debt faster?",
+            "Am I on track for my goals?",
         ]:
             self.assertIntent(message, FINANCIAL_ADVICE)
 

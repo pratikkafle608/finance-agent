@@ -129,3 +129,20 @@ class WatchlistApiTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["news_created"], 2)
         summarize_delay.assert_called_once()
+
+
+class SymbolHistoryApiTests(APITestCase):
+    def setUp(self):
+        self.symbol = Symbol.objects.create(ticker="AAPL")
+        self.client.force_authenticate(get_user_model().objects.create_user("alice"))
+
+    @mock.patch.object(views, "fetch_history", return_value=[{"t": "2026-09-01T00:00:00+00:00", "close": 1.0}])
+    def test_history(self, fetch_history):
+        response = self.client.get(f"/api/market/symbols/{self.symbol.id}/history/?range=6mo")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["points"], [{"t": "2026-09-01T00:00:00+00:00", "close": 1.0}])
+        fetch_history.assert_called_once_with("AAPL", "6mo")
+
+    def test_invalid_range(self):
+        response = self.client.get(f"/api/market/symbols/{self.symbol.id}/history/?range=10y")
+        self.assertEqual(response.status_code, 400)
