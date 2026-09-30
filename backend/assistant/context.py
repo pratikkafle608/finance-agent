@@ -97,6 +97,13 @@ def _resolve_symbols(user, tickers) -> list[Symbol]:
     """
     symbols = []
     for ticker in tickers:
+        if user is None:
+            # Chat allows anonymous use, so only signed-in users may trigger
+            # Yahoo lookups, new Symbol rows and summarization jobs.
+            symbol = Symbol.objects.filter(ticker=ticker).first()
+            if symbol is not None:
+                symbols.append(symbol)
+            continue
         try:
             symbol = get_or_create_symbol(ticker)
         except Exception:
