@@ -3,6 +3,8 @@ import re
 from django.conf import settings
 from django.db import models
 
+from .services.merchant import merchant_key
+
 
 class Category(models.Model):
     class Kind(models.TextChoices):
@@ -59,14 +61,29 @@ class Transaction(models.Model):
         MANUAL = "manual", "Manual"
         CSV_IMPORT = "csv_import", "CSV Import"
 
+    class CategorySource(models.TextChoices):
+        """How the category got there; only MANUAL choices teach the
+        categorizer which category a merchant belongs to."""
+
+        NONE = "", "None"
+        MANUAL = "manual", "Set by you"
+        RULE = "rule", "Your rule"
+        HISTORY = "history", "Same merchant as before"
+        KEYWORD = "keyword", "Recognized merchant"
+        MODEL = "model", "Predicted"
+
     account = models.ForeignKey("accounts.Account", on_delete=models.CASCADE, related_name="transactions")
     date = models.DateField()
+    time = models.TimeField(null=True, blank=True)
     description = models.CharField(max_length=255)
     merchant = models.CharField(max_length=255, blank=True)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     category = models.ForeignKey(
         Category, on_delete=models.SET_NULL, null=True, blank=True, related_name="transactions"
     )
+    category_source = models.CharField(max_length=10, choices=CategorySource.choices, blank=True, default="")
+    # Normalized merchant name ("starbucks") shared by all visits to the same place.
+    merchant_key = models.CharField(max_length=100, blank=True, db_index=True)
     source = models.CharField(max_length=20, choices=Source.choices, default=Source.MANUAL)
     import_hash = models.CharField(max_length=64, blank=True, null=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -80,6 +97,13 @@ class Transaction(models.Model):
 
     def __str__(self):
         return f"{self.date} {self.description} {self.amount}"
+
+    def save(self, *args, **kwargs):
+        self.merchant_key = merchant_key(self.description or "")
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and "description" in update_fields:
+            kwargs["update_fields"] = {*update_fields, "merchant_key"}
+        super().save(*args, **kwargs)
 
 
 class Goal(models.Model):

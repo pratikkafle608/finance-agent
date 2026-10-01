@@ -20,6 +20,9 @@ class Command(BaseCommand):
         with open(options["csv_path"], "rb") as csv_file:
             result = import_transactions_csv(account, csv_file)
 
+        if result.columns:
+            mapping = ", ".join(f"{role} <- {header!r}" for role, header in result.columns.items())
+            self.stdout.write(f"Detected columns: {mapping}")
         self.stdout.write(
             self.style.SUCCESS(
                 f"Imported {result.created} transactions ({result.categorized} auto-categorized, "

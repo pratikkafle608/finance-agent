@@ -25,8 +25,20 @@ class CategorizationRuleSerializer(serializers.ModelSerializer):
 class TransactionSerializer(serializers.ModelSerializer):
     class Meta:
         model = Transaction
-        fields = ["id", "account", "date", "description", "merchant", "amount", "category", "source", "created_at"]
-        read_only_fields = ["id", "source", "created_at"]
+        fields = [
+            "id",
+            "account",
+            "date",
+            "time",
+            "description",
+            "merchant",
+            "amount",
+            "category",
+            "category_source",
+            "source",
+            "created_at",
+        ]
+        read_only_fields = ["id", "category_source", "source", "created_at"]
 
     def validate_account(self, account):
         if account.owner_id != self.context["request"].user.id:

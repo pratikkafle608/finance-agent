@@ -73,7 +73,17 @@ class BudgetApiTests(APITestCase):
     def test_import_csv_endpoint(self):
         response = self.upload(self.account.id)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"created": 1, "duplicates": 0, "categorized": 0, "errors": []})
+        self.assertEqual(
+            response.json(),
+            {
+                "created": 1,
+                "duplicates": 0,
+                "categorized": 1,  # "Coffee" is in the built-in catalog
+                "skipped": 0,
+                "errors": [],
+                "columns": {"date": "date", "description": "description", "amount": "amount"},
+            },
+        )
 
     def test_import_csv_requires_account_and_file(self):
         self.assertEqual(self.upload(None).status_code, 400)
