@@ -17,13 +17,18 @@ from .think import ThinkTagFilter
 logger = logging.getLogger(__name__)
 
 SYSTEM_PREAMBLE = (
-    "You are a personal finance assistant. The context below holds the user's "
-    "own financial records and, where relevant, current market quotes and news "
-    "headlines. Tailor your answer to this user: relate any market information "
-    "to their balances, cash flow, spending and budgets, and cite the specific "
-    "numbers you rely on. Use only the context data; if it doesn't contain the "
-    "answer, say so plainly instead of guessing. For investment decisions, "
-    "briefly note the main risk and that this is not professional advice."
+    "You are Selfonomics, the user's personal finance assistant; talk to the "
+    "user directly as \"you\". The context "
+    "below is computed from the user's own imported bank transactions and "
+    "records (and, where relevant, current market quotes and news). Answer "
+    "the question about THIS user's money from that data: name the specific "
+    "months, categories, merchants and amounts you rely on. The totals, "
+    "averages and counts in the context are already calculated exactly - "
+    "quote them instead of adding up rows yourself. Negative amounts are money "
+    "spent, positive amounts are money received. If the data doesn't contain "
+    "the answer, say so plainly instead of guessing. Give practical, tailored "
+    "suggestions when asked; for investment decisions, briefly note the main "
+    "risk and that this is not professional advice."
 )
 
 
@@ -58,6 +63,23 @@ def build_prompt(message: str, context: str, history: list[dict]) -> str:
         sections.append("### Conversation so far\n" + "\n".join(lines))
     sections.append(f"### Question\n{message}")
     return "\n\n".join(sections)
+
+
+# Rough prompt size in tokens (numbers and tables run ~3 characters per
+# token), plus room for R1's reasoning and the answer.
+_CHARS_PER_TOKEN = 3
+_RESPONSE_TOKENS = 3072
+
+
+def context_window(prompt: str) -> int:
+    """The smallest power-of-two window (min 4096) that holds the prompt and
+    the reply. Without it Ollama drops the start of a long prompt silently,
+    which is where the instructions and the user's data are."""
+    needed = len(prompt) // _CHARS_PER_TOKEN + _RESPONSE_TOKENS
+    window = 4096
+    while window < needed and window < settings.OLLAMA_NUM_CTX_MAX:
+        window *= 2
+    return min(window, settings.OLLAMA_NUM_CTX_MAX)
 
 
 def _known_tickers() -> frozenset:
@@ -121,7 +143,8 @@ async def chat(request):
             if previous_intent != GENERAL:
                 intent, tickers = previous_intent, tickers or previous_tickers
                 break
-    context = await sync_to_async(build_context)(user, intent, tickers)
+    previous_question = next((t["content"] for t in reversed(history) if t["role"] == "user"), "")
+    context = await sync_to_async(build_context)(user, intent, tickers, message, previous_question)
     prompt = build_prompt(message, context, history)
 
     async def event_stream():
@@ -129,7 +152,12 @@ async def chat(request):
 
         think_filter = ThinkTagFilter()
         url = f"{settings.OLLAMA_HOST}/api/generate"
-        body = {"model": settings.OLLAMA_MODEL, "prompt": prompt, "stream": True}
+        body = {
+            "model": settings.OLLAMA_MODEL,
+            "prompt": prompt,
+            "stream": True,
+            "options": {"num_ctx": context_window(prompt)},
+        }
         error = None
 
         try:

@@ -144,6 +144,12 @@ CELERY_BEAT_SCHEDULE = {
 OLLAMA_HOST = env("OLLAMA_HOST", default="http://ollama:11434")
 OLLAMA_MODEL = env("OLLAMA_MODEL", default="deepseek-r1:1.5b")
 OLLAMA_NUM_PARALLEL = env.int("OLLAMA_NUM_PARALLEL", default=1)
+# Ollama's default context window silently cuts off long prompts, so chat
+# requests size it to the prompt, up to this cap.
+OLLAMA_NUM_CTX_MAX = env.int("OLLAMA_NUM_CTX_MAX", default=16384)
+# Users with at most this many transactions get every row in the assistant's
+# context; above it, only the rows a question is about (plus totals).
+ASSISTANT_FULL_DATA_ROWS = env.int("ASSISTANT_FULL_DATA_ROWS", default=300)
 
 # Market data
 FINNHUB_API_KEY = env("FINNHUB_API_KEY", default="")

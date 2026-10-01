@@ -10,14 +10,8 @@ from market.models import Symbol
 from market.services.ingest import get_or_create_symbol, ingest_symbol, refresh_quote
 from market.tasks import enqueue, summarize_news_task
 
-from .intent import (
-    ACCOUNT_BALANCE,
-    BUDGET_STATUS,
-    FINANCIAL_ADVICE,
-    MARKET,
-    SPENDING_SUMMARY,
-    TRANSACTION_SEARCH,
-)
+from .finance_data import build_finance_context
+from .intent import FINANCIAL_ADVICE, MARKET
 
 logger = logging.getLogger(__name__)
 
@@ -37,44 +31,25 @@ def _account_balances(user) -> str:
     return "Account balances:\n" + "\n".join(lines)
 
 
-def _spending_by_category(user, start: date) -> str:
-    totals = (
-        Transaction.objects.filter(account__owner=user, date__gte=start, amount__lt=0)
-        .values("category__name")
-        .annotate(total=Sum("amount"))
-        .order_by("total")
-    )
-    if not totals:
-        return f"The user has no expense transactions recorded since {start.isoformat()}."
-    lines = [f"- {row['category__name'] or 'Uncategorized'}: {abs(row['total'])}" for row in totals]
-    return f"Spending by category since {start.isoformat()}:\n" + "\n".join(lines)
-
-
-def _budget_status(user, start: date) -> str:
-    budgets = Budget.objects.filter(owner=user, month=start).select_related("category")
+def _budget_status(user) -> str:
+    """Budgets for the current month, or the latest month that has any."""
+    latest = Budget.objects.filter(owner=user, month__lte=date.today()).order_by("-month").first()
+    month = latest.month if latest else _current_month_start()
+    budgets = Budget.objects.filter(owner=user, month=month).select_related("category")
     if not budgets:
-        return f"The user has no budgets set for {start.isoformat()}."
+        return "The user has no budgets set."
+    next_month = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
     lines = []
     for budget in budgets:
         spent = abs(
             Transaction.objects.filter(
-                account__owner=user, category=budget.category, date__gte=start, amount__lt=0
+                account__owner=user, category=budget.category, date__gte=month, date__lt=next_month, amount__lt=0
             ).aggregate(total=Sum("amount"))["total"]
             or 0
         )
         flag = " (OVER BUDGET)" if spent > budget.amount else ""
         lines.append(f"- {budget.category.name}: budgeted {budget.amount}, spent {spent}{flag}")
-    return f"Budget status for {start.isoformat()}:\n" + "\n".join(lines)
-
-
-def _cash_flow(user, start: date) -> str:
-    month = Transaction.objects.filter(account__owner=user, date__gte=start)
-    income = month.filter(amount__gt=0).aggregate(total=Sum("amount"))["total"] or 0
-    expenses = abs(month.filter(amount__lt=0).aggregate(total=Sum("amount"))["total"] or 0)
-    return (
-        f"Cash flow since {start.isoformat()}: income {income}, expenses {expenses}, "
-        f"net {income - expenses}"
-    )
+    return f"Budget status for {month:%B %Y}:\n" + "\n".join(lines)
 
 
 def _savings_goals(user) -> str:
@@ -89,20 +64,6 @@ def _savings_goals(user) -> str:
             f"- {goal.name}: saved {goal.saved_amount} of {goal.target_amount} (remaining {remaining}{deadline})"
         )
     return "Savings goals:\n" + "\n".join(lines)
-
-
-def _financial_profile(user) -> str:
-    """Everything a tailored answer needs about the user's own money."""
-    start = _current_month_start()
-    return "\n\n".join(
-        [
-            _account_balances(user),
-            _cash_flow(user, start),
-            _spending_by_category(user, start),
-            _budget_status(user, start),
-            _savings_goals(user),
-        ]
-    )
 
 
 def _resolve_symbols(user, tickers) -> list[Symbol]:
@@ -171,44 +132,23 @@ def _market_snapshot(user, tickers) -> str:
     return "Market data (quotes and recent headlines):\n" + "\n".join(blocks)
 
 
-def build_context(user, intent: str, tickers=()) -> str:
-    """Pulls a concise, grounded snapshot of the user's own data (and market
-    data where relevant) for the given intent, so the model answers from
-    real records instead of guessing. Returns "" when there is nothing
-    relevant to ground on, leaving the raw message as-is.
+def build_context(user, intent: str, tickers=(), question: str = "", previous_question: str = "") -> str:
+    """A grounded snapshot for the model to answer from. Signed-in users'
+    questions always get their own data - totals over every imported
+    transaction, the rows the question is about (or all of them), balances,
+    budgets and goals - whatever the intent, so any question about their
+    money is answered from their records. Market data is added for market
+    and advice questions. Anonymous users only get public market data.
     """
-    if intent == MARKET:
-        sections = [_market_snapshot(user, tickers)]
-        if user is not None:
-            # Enough of the user's position to relate market moves to them.
-            start = _current_month_start()
-            sections += [_account_balances(user), _cash_flow(user, start)]
-        return "\n\n".join(sections)
-
     if user is None:
-        return ""
+        return _market_snapshot(None, tickers) if intent == MARKET else ""
 
-    if intent == FINANCIAL_ADVICE:
-        return _financial_profile(user) + "\n\n" + _market_snapshot(user, tickers)
-
-    if intent == ACCOUNT_BALANCE:
-        return _account_balances(user)
-
-    if intent == SPENDING_SUMMARY:
-        return _spending_by_category(user, _current_month_start())
-
-    if intent == BUDGET_STATUS:
-        return _budget_status(user, _current_month_start())
-
-    if intent == TRANSACTION_SEARCH:
-        recent = Transaction.objects.filter(account__owner=user).select_related("category")[:10]
-        if not recent:
-            return "The user has no transactions on file."
-        lines = [
-            f"- {t.date.isoformat()} | {t.description} | {t.amount} | "
-            f"{t.category.name if t.category else 'Uncategorized'}"
-            for t in recent
-        ]
-        return "Most recent transactions:\n" + "\n".join(lines)
-
-    return ""
+    sections = [
+        _account_balances(user),
+        build_finance_context(user, question, previous_question),
+        _budget_status(user),
+        _savings_goals(user),
+    ]
+    if intent in (MARKET, FINANCIAL_ADVICE) or tickers:
+        sections.append(_market_snapshot(user, tickers))
+    return "\n\n".join(sections)
