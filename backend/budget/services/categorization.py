@@ -33,8 +33,10 @@ MODEL_MIN_EXAMPLES = 10
 MODEL_MIN_CONFIDENCE = 0.4
 MODEL_MIN_MARGIN = 0.2  # over the runner-up category
 MODEL_MAX_EXAMPLES = 5000
-# What the model learns from: everything except its own guesses.
-MODEL_TRAINING_SOURCES = [Source.NONE, Source.MANUAL, Source.RULE, Source.HISTORY, Source.KEYWORD]
+# Only labels the user stands behind. Keyword-layer guesses would teach the
+# model the catalog's mistakes and, worse, shared tokens like the user's home
+# town ("TEXARKANA TX"), so every unknown local merchant became "Dining".
+MODEL_TRAINING_SOURCES = [Source.NONE, Source.MANUAL, Source.RULE, Source.HISTORY]
 
 
 @dataclass

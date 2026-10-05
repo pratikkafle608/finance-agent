@@ -141,6 +141,15 @@ class CategorizerTests(TestCase):
         self.tx("ROCKLER WOODWORKING", category=hobby, source="manual")
         self.assertIsNone(categorize("WOODCRAFT WOODWORKING SUPPLY", self.user))
 
+    def test_model_does_not_learn_from_keyword_guesses(self):
+        dining = Category.objects.create(owner=self.user, name="Dining")
+        shopping = Category.objects.create(owner=self.user, name="Shopping")
+        # Like real data: the user eats out at home and shops online.
+        for i in range(8):
+            self.tx(f"TACO BELL {i} TEXARKANA TX", category=dining, source="keyword")
+            self.tx(f"AMAZON MKTPL*{i} SEATTLE WA", category=shopping, source="keyword")
+        self.assertIsNone(Categorizer(self.user).suggest("ZORBLAX LLC TEXARKANA TX").category)
+
     def test_apply_to_similar_leaves_manual_choices_alone(self):
         coffee = Category.objects.create(owner=self.user, name="Coffee")
         treats = Category.objects.create(owner=self.user, name="Treats")
