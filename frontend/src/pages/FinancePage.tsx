@@ -1,10 +1,20 @@
 import { useMemo, useRef, useState } from "react";
-import { Check, Pencil, Plus, Search, Trash2, Upload, X } from "lucide-react";
+import { Check, Pencil, Plus, Search, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { api } from "../api/client";
 import type { Account, AccountType, Category, ImportResult, Rule, Transaction } from "../api/types";
 import { useApi } from "../lib/useApi";
 import { currentMonth, money, monthLabel, shiftMonth } from "../lib/format";
 import { AskAssistant, Card, ErrorBanner, PageHeader, Skeleton } from "../components/ui";
+
+// Shown under automatically chosen categories so they're easy to spot and correct.
+const CATEGORY_SOURCE_LABEL: Record<Transaction["category_source"], string> = {
+  "": "",
+  manual: "",
+  rule: "by your rule",
+  history: "same merchant as before",
+  keyword: "recognized merchant",
+  model: "predicted · check me",
+};
 
 const ACCOUNT_TYPES: { value: AccountType; label: string }[] = [
   { value: "checking", label: "Checking" },
@@ -54,7 +64,7 @@ function CsvImport({ accounts, onImported }: { accounts: Account[]; onImported: 
   };
 
   return (
-    <Card title="Import bank CSV" subtitle="Columns: date, description, and amount (or debit/credit)">
+    <Card title="Import bank CSV" subtitle="Any bank export: columns, date formats and signs are detected automatically">
       {!accounts.length ? (
         <div className="empty small">Add an account first.</div>
       ) : (
@@ -108,10 +118,18 @@ function CsvImport({ accounts, onImported }: { accounts: Account[]; onImported: 
                 <strong className="status-good">{result.created} imported</strong> · {result.categorized} auto-categorized ·{" "}
                 {result.duplicates} duplicates skipped
               </div>
+              {Object.keys(result.columns).length > 0 && (
+                <div className="muted" style={{ marginTop: 4 }}>
+                  Read{" "}
+                  {Object.entries(result.columns)
+                    .map(([role, header]) => `${role} from "${header}"`)
+                    .join(", ")}
+                </div>
+              )}
               {result.errors.length > 0 && (
                 <details style={{ marginTop: 6 }}>
                   <summary className="status-warn" style={{ cursor: "pointer" }}>
-                    {result.errors.length} rows skipped
+                    {result.created || result.skipped ? `${result.skipped} rows skipped` : "Could not import this file"}
                   </summary>
                   <ul className="muted" style={{ margin: "6px 0 0", paddingLeft: 18 }}>
                     {result.errors.map((err) => (
@@ -183,6 +201,23 @@ export default function FinancePage() {
       setEditing(null);
       accounts.reload();
     });
+
+  const [autoStatus, setAutoStatus] = useState<string | null>(null);
+  const autoCategorize = () =>
+    void run(
+      async () => {
+        setAutoStatus("Categorizing…");
+        const r = await api<{ checked: number; categorized: number }>("/api/budget/transactions/auto_categorize/", {
+          method: "POST",
+          body: {},
+        });
+        setAutoStatus(r.checked ? `Categorized ${r.categorized} of ${r.checked} uncategorized` : "Nothing left to categorize");
+      },
+      () => {
+        transactions.reload();
+        categories.reload();
+      },
+    );
 
   const recategorize = (tx: Transaction, category: string) =>
     void run(
@@ -302,7 +337,13 @@ export default function FinancePage() {
             </form>
           </Card>
 
-          <CsvImport accounts={active} onImported={transactions.reload} />
+          <CsvImport
+            accounts={active}
+            onImported={() => {
+              transactions.reload();
+              categories.reload();
+            }}
+          />
         </div>
 
         <Card
@@ -322,6 +363,9 @@ export default function FinancePage() {
                   </option>
                 ))}
               </select>
+              <button className="btn" onClick={autoCategorize} title="Categorize uncategorized transactions from their descriptions">
+                <Sparkles size={15} /> Auto-categorize
+              </button>
               <div className="month-picker">
                 <button className="icon-btn" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month">
                   ‹
@@ -334,6 +378,11 @@ export default function FinancePage() {
             </div>
           }
         >
+          {autoStatus && (
+            <div className="small muted" role="status" style={{ marginBottom: 8 }}>
+              {autoStatus}
+            </div>
+          )}
           {transactions.loading && !transactions.data ? (
             <Skeleton height={200} />
           ) : !visible.length ? (
@@ -355,7 +404,14 @@ export default function FinancePage() {
                     const amount = Number(t.amount);
                     return (
                       <tr key={t.id}>
-                        <td className="tabular muted">{new Date(`${t.date}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</td>
+                        <td className="tabular muted">
+                          {new Date(`${t.date}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                          {t.time && (
+                            <div className="small">
+                              {new Date(`${t.date}T${t.time}`).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
+                            </div>
+                          )}
+                        </td>
                         <td>{t.description}</td>
                         <td className="muted small">{accountName.get(t.account)}</td>
                         <td>
@@ -373,6 +429,11 @@ export default function FinancePage() {
                               </option>
                             ))}
                           </select>
+                          {t.category && CATEGORY_SOURCE_LABEL[t.category_source] && (
+                            <div className="small muted" style={{ marginTop: 2 }}>
+                              {CATEGORY_SOURCE_LABEL[t.category_source]}
+                            </div>
+                          )}
                         </td>
                         <td className={`num ${amount > 0 ? "status-good" : ""}`}>
                           {amount > 0 ? "+" : "−"}
@@ -387,7 +448,7 @@ export default function FinancePage() {
           )}
         </Card>
 
-        <Card title="Categories & auto-categorization rules" subtitle="Imported transactions whose description contains a pattern get that category">
+        <Card title="Categories & auto-categorization rules" subtitle="Rules run first. Otherwise categories come from merchants you've categorized, known merchants, then a model trained on your choices. Changing one transaction's category applies it to the rest from that merchant.">
           <div className="grid grid-2">
             <div>
               <div className="list">

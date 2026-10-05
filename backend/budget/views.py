@@ -16,6 +16,7 @@ from .serializers import (
     GoalSerializer,
     TransactionSerializer,
 )
+from .services.categorization import Categorizer, apply_to_similar, auto_categorize
 from .services.csv_import import import_transactions_csv
 from .services.insights import monthly_insights
 
@@ -104,6 +105,27 @@ class TransactionViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(date__lte=date_to)
         return queryset
 
+    def perform_create(self, serializer):
+        if serializer.validated_data.get("category"):
+            serializer.save(category_source=Transaction.CategorySource.MANUAL)
+            return
+        data = serializer.validated_data
+        suggestion = Categorizer(self.request.user).suggest(data.get("description", ""), data.get("amount"))
+        serializer.save(category=suggestion.category, category_source=suggestion.source)
+
+    def perform_update(self, serializer):
+        if "category" not in serializer.validated_data:
+            serializer.save()
+            return
+        transaction = serializer.save(category_source=Transaction.CategorySource.MANUAL)
+        apply_to_similar(transaction)
+
+    @action(detail=False, methods=["post"])
+    def auto_categorize(self, request):
+        """Categorizes uncategorized transactions; with {"recheck": true} also
+        re-evaluates ones categorized automatically before."""
+        return Response(auto_categorize(request.user, recheck_automatic=bool(request.data.get("recheck"))))
+
     @action(detail=False, methods=["post"], parser_classes=[MultiPartParser, FormParser])
     def import_csv(self, request):
         account_id = request.data.get("account")
@@ -121,6 +143,8 @@ class TransactionViewSet(viewsets.ModelViewSet):
                 "created": result.created,
                 "duplicates": result.duplicates,
                 "categorized": result.categorized,
+                "skipped": result.skipped,
                 "errors": result.errors,
+                "columns": result.columns,
             }
         )

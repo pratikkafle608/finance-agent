@@ -27,10 +27,13 @@ export type Transaction = {
   id: number;
   account: number;
   date: string;
+  time: string | null;
   description: string;
   merchant: string;
   amount: string;
   category: number | null;
+  /** how the category was chosen; "" when uncategorized */
+  category_source: "" | "manual" | "rule" | "history" | "keyword" | "model";
   source: "manual" | "csv_import";
 };
 
@@ -45,7 +48,15 @@ export type Goal = {
   progress_percent: number;
 };
 
-export type ImportResult = { created: number; duplicates: number; categorized: number; errors: string[] };
+export type ImportResult = {
+  created: number;
+  duplicates: number;
+  categorized: number;
+  skipped: number;
+  errors: string[];
+  /** role ("date", "amount", ...) -> the CSV header it was read from */
+  columns: Record<string, string>;
+};
 
 export type Insights = {
   month: string;
