@@ -99,6 +99,16 @@ REST_FRAMEWORK = {
     ],
 }
 
+# Where the browsable API / admin login lands when no ?next= is given.
+LOGIN_REDIRECT_URL = "/api/accounts/"
+
+# The Vite dev server proxies /api to Django, so the SPA's requests carry
+# its own origin; trust it for CSRF.
+CSRF_TRUSTED_ORIGINS = env.list(
+    "CSRF_TRUSTED_ORIGINS",
+    default=["http://localhost:5173", "http://127.0.0.1:5173"],
+)
+
 CORS_ALLOWED_ORIGINS = env.list(
     "CORS_ALLOWED_ORIGINS",
     default=["http://localhost:5173", "http://127.0.0.1:5173"],

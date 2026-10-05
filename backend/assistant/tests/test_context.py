@@ -158,3 +158,19 @@ class MarketContextTests(TestCase):
         self.assertIn("- AAPL (Apple Inc.)", text)
         self.assertNotIn("ZZTOP", text)
         self.assertNotIn("Account balances", text)
+
+
+class GoalsContextTests(TestCase):
+    def test_advice_includes_goals(self):
+        from budget.models import Goal
+
+        user = get_user_model().objects.create_user("alice")
+        self.assertIn("no savings goals", build_context(user, FINANCIAL_ADVICE))
+        Goal.objects.create(
+            owner=user, name="Emergency fund", target_amount=Decimal("6000"), saved_amount=Decimal("1500"),
+            target_date=date(2027, 6, 1),
+        )
+        self.assertIn(
+            "- Emergency fund: saved 1500.00 of 6000.00 (remaining 4500.00, target date 2027-06-01)",
+            build_context(user, FINANCIAL_ADVICE),
+        )

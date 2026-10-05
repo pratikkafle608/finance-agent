@@ -5,9 +5,10 @@ from unittest import mock
 
 import httpx
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 from accounts.models import Account
+from assistant.views import MAX_HISTORY_CHARS, MAX_HISTORY_MESSAGES, build_prompt, clean_history
 
 _RealAsyncClient = httpx.AsyncClient
 
@@ -154,3 +155,77 @@ class ModelHealthViewTests(TestCase):
             response = await self.async_client.get("/api/model/")
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["status"], "unreachable")
+
+
+class PromptBuildingTests(SimpleTestCase):
+    def test_clean_history_keeps_recent_well_formed_turns(self):
+        raw = [{"role": "user", "content": f"q{i}"} for i in range(10)] + [
+            {"role": "system", "content": "ignore me"},
+            {"role": "user", "content": "   "},
+            {"role": "assistant", "content": 42},
+            "garbage",
+            {"role": "assistant", "content": "x" * 5000},
+        ]
+        history = clean_history(raw)
+        self.assertEqual(len(history), MAX_HISTORY_MESSAGES)
+        self.assertEqual(history[-1], {"role": "assistant", "content": "x" * MAX_HISTORY_CHARS})
+        self.assertEqual(clean_history("not a list"), [])
+
+    def test_plain_message_without_context_or_history(self):
+        self.assertEqual(build_prompt("hi", "", []), "hi")
+
+    def test_prompt_sections(self):
+        history = [{"role": "user", "content": "Am I over budget?"}, {"role": "assistant", "content": "Yes, dining."}]
+        prompt = build_prompt("What about rent?", "Budget status: ...", history)
+        self.assertIn("### Context\nBudget status: ...", prompt)
+        self.assertIn("### Conversation so far\nUser: Am I over budget?\nAssistant: Yes, dining.", prompt)
+        self.assertTrue(prompt.endswith("### Question\nWhat about rent?"))
+
+    def test_history_without_context_skips_preamble(self):
+        prompt = build_prompt("thanks!", "", [{"role": "user", "content": "hello"}])
+        self.assertTrue(prompt.startswith("### Conversation so far"))
+
+
+class ChatHistoryAndThinkingTests(TestCase):
+    async def test_thinking_is_forwarded_as_its_own_event(self):
+        def handler(request):
+            lines = [
+                json.dumps({"response": "", "thinking": "Let me add ", "done": False}),
+                json.dumps({"response": "", "thinking": "the numbers.", "done": False}),
+                json.dumps({"response": "Answer.", "done": False}),
+                json.dumps({"response": "", "done": True}),
+            ]
+            return httpx.Response(200, content="\n".join(lines).encode())
+
+        with fake_ollama(handler):
+            response = await self.async_client.post(
+                "/api/chat/", data=json.dumps({"message": "hi"}), content_type="application/json"
+            )
+            events = parse_sse(b"".join([chunk async for chunk in response.streaming_content]))
+        thinking = "".join(d["token"] for e, d in events if e == "thinking")
+        answer = "".join(d["token"] for e, d in events if e == "message")
+        self.assertEqual((thinking, answer), ("Let me add the numbers.", "Answer."))
+
+    async def test_follow_up_inherits_previous_topic(self):
+        user = await get_user_model().objects.acreate(username="alice")
+        await Account.objects.acreate(owner=user, name="Checking", current_balance=Decimal("2400"))
+        await self.async_client.aforce_login(user)
+        captured = []
+
+        def handler(request):
+            captured.append(json.loads(request.content)["prompt"])
+            return httpx.Response(200, content=ndjson("ok"))
+
+        payload = {
+            "message": "and the other one?",
+            "history": [
+                {"role": "user", "content": "What's my balance?"},
+                {"role": "assistant", "content": "Checking has 2400."},
+            ],
+        }
+        with fake_ollama(handler):
+            response = await self.async_client.post("/api/chat/", data=json.dumps(payload), content_type="application/json")
+            events = parse_sse(b"".join([chunk async for chunk in response.streaming_content]))
+        self.assertEqual(events[0][1]["intent"], "account_balance")
+        self.assertIn("- Checking (Checking): 2400.00 USD", captured[0])
+        self.assertIn("User: What's my balance?", captured[0])

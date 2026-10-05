@@ -11,7 +11,7 @@ from django.views.decorators.http import require_GET, require_POST
 from market.models import Symbol
 
 from .context import build_context
-from .intent import classify_intent, extract_tickers
+from .intent import GENERAL, classify_intent, extract_tickers
 from .think import ThinkTagFilter
 
 logger = logging.getLogger(__name__)
@@ -25,6 +25,39 @@ SYSTEM_PREAMBLE = (
     "answer, say so plainly instead of guessing. For investment decisions, "
     "briefly note the main risk and that this is not professional advice."
 )
+
+
+MAX_HISTORY_MESSAGES = 6
+MAX_HISTORY_CHARS = 600
+
+
+def clean_history(raw) -> list[dict]:
+    """The last few well-formed {role, content} turns the client sent,
+    each trimmed, so a long chat can't blow up the small model's context."""
+    if not isinstance(raw, list):
+        return []
+    turns = [
+        {"role": turn["role"], "content": turn["content"].strip()[:MAX_HISTORY_CHARS]}
+        for turn in raw
+        if isinstance(turn, dict)
+        and turn.get("role") in ("user", "assistant")
+        and isinstance(turn.get("content"), str)
+        and turn["content"].strip()
+    ]
+    return turns[-MAX_HISTORY_MESSAGES:]
+
+
+def build_prompt(message: str, context: str, history: list[dict]) -> str:
+    if not context and not history:
+        return message
+    sections = []
+    if context:
+        sections.append(f"{SYSTEM_PREAMBLE}\n\n### Context\n{context}")
+    if history:
+        lines = [f"{'User' if t['role'] == 'user' else 'Assistant'}: {t['content']}" for t in history]
+        sections.append("### Conversation so far\n" + "\n".join(lines))
+    sections.append(f"### Question\n{message}")
+    return "\n\n".join(sections)
 
 
 def _known_tickers() -> frozenset:
@@ -72,13 +105,24 @@ async def chat(request):
     if not message:
         return JsonResponse({"error": "'message' is required"}, status=400)
 
+    history = clean_history(payload.get("history"))
     user = await sync_to_async(lambda: request.user if request.user.is_authenticated else None)()
-    tickers = extract_tickers(message, await sync_to_async(_known_tickers)())
+    known = await sync_to_async(_known_tickers)()
+    tickers = extract_tickers(message, known)
     intent = classify_intent(message, tickers)
+    if intent == GENERAL:
+        # Follow-ups ("what about dining?") inherit the topic of the last
+        # question that had one, so they still get grounded context.
+        for turn in reversed(history):
+            if turn["role"] != "user":
+                continue
+            previous_tickers = extract_tickers(turn["content"], known)
+            previous_intent = classify_intent(turn["content"], previous_tickers)
+            if previous_intent != GENERAL:
+                intent, tickers = previous_intent, tickers or previous_tickers
+                break
     context = await sync_to_async(build_context)(user, intent, tickers)
-    prompt = message
-    if context:
-        prompt = f"{SYSTEM_PREAMBLE}\n\n### Context\n{context}\n\n### Question\n{message}"
+    prompt = build_prompt(message, context, history)
 
     async def event_stream():
         yield f"event: meta\ndata: {json.dumps({'intent': intent, 'tickers': tickers})}\n\n"
@@ -102,6 +146,10 @@ async def chat(request):
                             if "error" in data:
                                 error = str(data["error"])
                                 break
+                            if data.get("thinking"):
+                                # R1's reasoning, streamed separately by Ollama;
+                                # the UI shows it in a collapsible panel.
+                                yield f"event: thinking\ndata: {json.dumps({'token': data['thinking']})}\n\n"
                             visible = think_filter.feed(data.get("response", ""))
                             if visible:
                                 yield f"data: {json.dumps({'token': visible})}\n\n"

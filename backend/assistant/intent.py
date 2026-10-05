@@ -17,7 +17,7 @@ _PATTERNS = [
         re.compile(
             r"\bshould i\b|\bcan i afford\b|\bafford\b|\badvice\b|\badvise\b|\brecommend|"
             r"\binvest(ing|ment)?\b|\bsav(e|ing)\b|\bretire(ment)?\b|\bemergency fund\b|"
-            r"\bdebt\b|\bportfolio\b|\bfinancial (plan|goal|situation|health)\b",
+            r"\bdebt\b|\bportfolio\b|\bgoals?\b|\bfinancial (plan|situation|health)\b",
             re.IGNORECASE,
         ),
     ),

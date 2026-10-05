@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMin slice" fill="none" stroke="#7fbf9a" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Left root system: taproot, then thinner branches and hair roots -->
+  <path stroke-width="2.6" d="M240 0C250 120 200 210 230 330C260 450 210 560 240 700C262 800 230 900 250 1000"/>
+  <path stroke-width="1.6" d="M228 300C300 340 360 330 430 390C490 440 520 520 600 560"/>
+  <path stroke-width="1" d="M430 390C470 380 520 350 580 360"/>
+  <path stroke-width="1" d="M520 520C510 580 540 640 530 700"/>
+  <path stroke-width="0.6" d="M580 360C610 368 630 390 662 392"/>
+  <path stroke-width="0.6" d="M600 560C630 575 648 600 690 606"/>
+  <path stroke-width="1.6" d="M232 160C170 200 120 190 60 240C20 270 0 320 -20 350"/>
+  <path stroke-width="0.8" d="M120 205C112 250 80 280 70 320"/>
+  <path stroke-width="1.3" d="M240 560C180 600 150 680 90 720"/>
+  <path stroke-width="0.8" d="M150 680C160 730 140 780 150 840"/>
+  <path stroke-width="1.1" d="M240 700C300 740 330 800 400 830"/>
+  <path stroke-width="0.6" d="M330 800C340 840 330 870 345 900"/>
+  <path stroke-width="0.5" d="M300 348C306 372 296 392 304 414"/>
+  <path stroke-width="0.5" d="M205 440C186 452 176 470 160 474"/>
+
+  <!-- Right root system, smaller -->
+  <path stroke-width="2.2" d="M1380 0C1370 100 1420 190 1400 300C1385 390 1430 470 1410 560C1398 630 1420 690 1412 760"/>
+  <path stroke-width="1.4" d="M1400 300C1320 330 1270 310 1200 360C1150 400 1130 460 1080 490"/>
+  <path stroke-width="0.9" d="M1200 360C1190 300 1160 260 1110 240"/>
+  <path stroke-width="0.6" d="M1080 490C1052 500 1036 522 1004 528"/>
+  <path stroke-width="1.3" d="M1405 180C1470 210 1520 200 1600 240"/>
+  <path stroke-width="1.1" d="M1415 470C1480 510 1500 570 1560 610"/>
+  <path stroke-width="0.8" d="M1500 570C1490 620 1510 670 1500 720"/>
+  <path stroke-width="0.5" d="M1300 322C1296 350 1308 372 1300 398"/>
+  <path stroke-width="0.5" d="M1110 240C1086 236 1070 220 1046 222"/>
+</svg>

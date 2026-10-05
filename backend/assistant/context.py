@@ -5,7 +5,7 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from accounts.models import Account
-from budget.models import Budget, Transaction
+from budget.models import Budget, Goal, Transaction
 from market.models import Symbol
 from market.services.ingest import get_or_create_symbol, ingest_symbol, refresh_quote
 from market.tasks import enqueue, summarize_news_task
@@ -77,6 +77,20 @@ def _cash_flow(user, start: date) -> str:
     )
 
 
+def _savings_goals(user) -> str:
+    goals = list(Goal.objects.filter(owner=user))
+    if not goals:
+        return "The user has no savings goals set."
+    lines = []
+    for goal in goals:
+        remaining = max(goal.target_amount - goal.saved_amount, 0)
+        deadline = f", target date {goal.target_date.isoformat()}" if goal.target_date else ""
+        lines.append(
+            f"- {goal.name}: saved {goal.saved_amount} of {goal.target_amount} (remaining {remaining}{deadline})"
+        )
+    return "Savings goals:\n" + "\n".join(lines)
+
+
 def _financial_profile(user) -> str:
     """Everything a tailored answer needs about the user's own money."""
     start = _current_month_start()
@@ -86,6 +100,7 @@ def _financial_profile(user) -> str:
             _cash_flow(user, start),
             _spending_by_category(user, start),
             _budget_status(user, start),
+            _savings_goals(user),
         ]
     )
 

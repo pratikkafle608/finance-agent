@@ -38,6 +38,33 @@ def fetch_quote(ticker: str) -> dict:
     }
 
 
+# range -> (yfinance period, bar interval)
+HISTORY_RANGES = {
+    "5d": ("5d", "30m"),
+    "1mo": ("1mo", "1d"),
+    "6mo": ("6mo", "1d"),
+    "1y": ("1y", "1wk"),
+}
+
+
+def fetch_history(ticker: str, range_key: str = "1mo") -> list[dict]:
+    """Closing prices for a chart, oldest first: [{"t": iso, "close": float}].
+    Returns [] if Yahoo fails.
+    """
+    period, interval = HISTORY_RANGES[range_key]
+    try:
+        frame = yf.Ticker(ticker).history(period=period, interval=interval)
+    except Exception:
+        logger.warning("yfinance history fetch failed for %s", ticker, exc_info=True)
+        return []
+    if frame is None or frame.empty or "Close" not in frame:
+        return []
+    return [
+        {"t": timestamp.isoformat(), "close": round(float(close), 4)}
+        for timestamp, close in frame["Close"].dropna().items()
+    ]
+
+
 def fetch_profile(ticker: str) -> dict | None:
     """Display name and asset type for a ticker, or None if Yahoo doesn't
     recognise it (used to validate tickers before creating a Symbol).
