@@ -215,6 +215,12 @@ Install recommended extensions:
 - [x] `POST /api/market/watchlist/ {"ticker": "msft"}` validates + creates the Symbol and queues a refresh.
 - [x] Assistant: `financial_advice` and `market` intents, cashtag/known-ticker detection; context combines balances, cash flow, spending, budgets with watchlist/mentioned-ticker quotes + headlines so answers are tailored.
 
-## Next Steps (Phase 6)
-- Automated test suite (CSV import, categorization, intent routing, `ThinkTagFilter`).
-- Frontend (React/Vite in `frontend/`, CORS already allows `:5173`) and an auth flow for the session-authenticated API.
+## Phase 6: Tests, Frontend and Smarter Import (Complete, 2026-10-04)
+- [x] Automated backend test suite (CSV import, categorization, intent routing, `ThinkTagFilter`) and GitHub Actions CI for backend and frontend.
+- [x] React/Vite frontend in `frontend/` (assistant chat, finance, spending, goals, market pages) with session login: `/api/auth/session/` sets the CSRF cookie, `/api/auth/login/` and `/api/auth/logout/`.
+- [x] Format-agnostic CSV import (`budget/services/csv_detect.py`): any delimiter, header, date/decimal style, signed amount, debit/credit pair or DR/CR indicator. The importer learns each file's sign convention, so card statements that write charges as positive (with or without a Type column) come out as money-out negative.
+- [x] Layered auto-categorization: your rules, then merchant history (rapidfuzz), then a keyword catalog, then a per-user scikit-learn model.
+- [x] App renamed to Selfonomics; the assistant answers from all of the user's transactions (`assistant/finance_data.py`, pandas).
+
+## Next Steps
+- Re-run categorization over transactions imported before auto-categorization existed (they have no `category_source`).
