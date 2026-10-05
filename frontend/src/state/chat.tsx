@@ -26,9 +26,9 @@ const HISTORY_TURNS = 6;
 
 const newId = () => Math.random().toString(36).slice(2, 10);
 
-function load(key: string): ChatMessage[] {
+function load(key: string, legacyKey?: string): ChatMessage[] {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = localStorage.getItem(key) ?? (legacyKey ? localStorage.getItem(legacyKey) : null);
     const parsed = raw ? (JSON.parse(raw) as ChatMessage[]) : [];
     // A reload mid-answer leaves a message that will never finish.
     return parsed.map((m) => (m.status && m.status !== "done" ? { ...m, status: "done" } : m));
@@ -42,8 +42,9 @@ function load(key: string): ChatMessage[] {
  * the user browses other sections, and persists it per user in localStorage.
  */
 export function ChatProvider({ userId, children }: { userId: number; children: ReactNode }) {
-  const storageKey = `finance-agent.chat.${userId}`;
-  const [messages, setMessages] = useState<ChatMessage[]>(() => load(storageKey));
+  const storageKey = `selfonomics.chat.${userId}`;
+  // Chats saved before the app was renamed live under the old key.
+  const [messages, setMessages] = useState<ChatMessage[]>(() => load(storageKey, `finance-agent.chat.${userId}`));
   const [streaming, setStreaming] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const messagesRef = useRef(messages);

@@ -42,8 +42,16 @@ _TIME_RE = re.compile(
 _TZ_RE = re.compile(r"^\s*(?:Z|UTC|GMT|[+-]\d{2}:?\d{2})", re.IGNORECASE)
 _CURRENCY_RE = re.compile(r"[$€£¥₹₩₽₺₪฿]|(?<![A-Za-z])(?:USD|EUR|GBP|CAD|AUD|NZD|INR|NPR|JPY|CHF|MXN|Rs)(?![A-Za-z])\.?", re.IGNORECASE)
 
-_NEGATIVE_INDICATORS = {"debit", "dr", "d", "withdrawal", "out", "outflow", "expense", "sent", "paid", "purchase"}
-_POSITIVE_INDICATORS = {"credit", "cr", "c", "deposit", "in", "inflow", "income", "received", "refund"}
+# "Payment" is deliberately absent: it's money in on a card statement but
+# money out on a checking account.
+_NEGATIVE_INDICATORS = {
+    "debit", "dr", "d", "withdrawal", "out", "outflow", "expense", "sent", "paid", "purchase", "sale", "fee",
+    "interest", "interest charge",
+}  # fmt: skip
+_POSITIVE_INDICATORS = {
+    "credit", "cr", "c", "deposit", "in", "inflow", "income", "received", "refund", "return", "rewards credit",
+    "cash back", "cashback",
+}  # fmt: skip
 
 _HEADER_DATE = {"date", "datetime", "timestamp", "posted", "booked", "day"}
 _HEADER_PRIMARY_DATE = {"transaction", "trans", "txn", "trade", "purchase", "booking", "started", "activity"}

@@ -41,7 +41,7 @@ export default function Layout() {
             <BrandMark />
           </div>
           <div>
-            Finance Agent
+            Selfonomics
             <small>Your private money copilot</small>
           </div>
         </div>
@@ -88,7 +88,7 @@ export default function Layout() {
           <button className="icon-btn" onClick={() => setOpen(true)} aria-label="Open navigation">
             <Menu size={20} />
           </button>
-          <strong>Finance Agent</strong>
+          <strong>Selfonomics</strong>
         </div>
         <Outlet />
       </main>

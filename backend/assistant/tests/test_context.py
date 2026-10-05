@@ -55,39 +55,48 @@ class FinancialContextTests(TestCase):
         self.assertNotIn("Old card", text)
         self.assertNotIn("Bob", text)
 
-    def test_spending_summary_groups_this_months_expenses(self):
-        text = build_context(self.user, SPENDING_SUMMARY)
-        self.assertIn("- Rent: 1500.00", text)
-        self.assertIn("- Dining: 340.00", text)
-        self.assertIn("- Uncategorized: 10.00", text)
-        self.assertNotIn("999", text)
+    def test_every_intent_gets_the_whole_history_not_just_this_month(self):
+        for intent in (GENERAL, SPENDING_SUMMARY, TRANSACTION_SEARCH, ACCOUNT_BALANCE):
+            with self.subTest(intent=intent):
+                text = build_context(self.user, intent, question="anything")
+                self.assertIn("Data on file: 5 transactions", text)
+                self.assertIn(f"{self.month:%Y-%m} | 3,200.00 | 1,850.00 | 1,350.00 | 4", text)
+                # Last month's spending is part of the history too.
+                self.assertIn("| Old | -999.00 | Dining | Checking", text)
+                self.assertIn("| Mystery charge | -10.00 | Uncategorized | Checking", text)
 
     def test_budget_status_flags_overspending(self):
         text = build_context(self.user, BUDGET_STATUS)
         self.assertIn("- Dining: budgeted 200.00, spent 340.00 (OVER BUDGET)", text)
         self.assertIn("- Rent: budgeted 1600.00, spent 1500.00\n", text + "\n")
 
-    def test_transaction_search_lists_recent(self):
-        text = build_context(self.user, TRANSACTION_SEARCH)
-        self.assertIn("| Restaurants | -340.00 | Dining", text)
-        self.assertIn("| Mystery charge | -10.00 | Uncategorized", text)
+    def test_question_filters_add_exact_totals(self):
+        text = build_context(self.user, SPENDING_SUMMARY, question="how much did I spend on dining?")
+        self.assertIn("Transactions matching the question (category Dining, money out only): 2 transaction(s), "
+                      "total spent 1,339.00", text)
 
     def test_advice_combines_finances_and_market(self):
         text = build_context(self.user, FINANCIAL_ADVICE)
         self.assertIn("Account balances:", text)
-        self.assertIn("income 3200.00, expenses 1850.00, net 1350.00", text)
+        self.assertIn("Monthly cash flow:", text)
         self.assertIn("(OVER BUDGET)", text)
         self.assertIn("No market data", text)
 
-    def test_general_and_anonymous_get_no_context(self):
-        self.assertEqual(build_context(self.user, GENERAL), "")
+    def test_market_data_only_for_market_and_advice(self):
+        self.assertNotIn("Market data", build_context(self.user, SPENDING_SUMMARY))
+        self.assertNotIn("No market data", build_context(self.user, GENERAL))
+
+    def test_anonymous_users_get_no_personal_context(self):
+        self.assertEqual(build_context(None, GENERAL), "")
         self.assertEqual(build_context(None, ACCOUNT_BALANCE), "")
         self.assertEqual(build_context(None, FINANCIAL_ADVICE), "")
 
     def test_empty_user_gets_explicit_no_data_messages(self):
         empty = get_user_model().objects.create_user("carol")
-        self.assertEqual(build_context(empty, ACCOUNT_BALANCE), "The user has no accounts on file.")
-        self.assertIn("no budgets set", build_context(empty, BUDGET_STATUS))
+        text = build_context(empty, GENERAL)
+        self.assertIn("The user has no accounts on file.", text)
+        self.assertIn("not imported or entered any transactions", text)
+        self.assertIn("no budgets set", text)
 
 
 class MarketContextTests(TestCase):
@@ -121,7 +130,7 @@ class MarketContextTests(TestCase):
         self.assertNotIn("Header 3.", text)
         # Market answers still see enough of the user's position to relate to it.
         self.assertIn("- Brokerage cash (Checking): 800.00 USD", text)
-        self.assertIn("Cash flow since", text)
+        self.assertIn("not imported or entered any transactions", text)
 
     def test_price_move_up_is_spelled_out(self):
         self.aapl.last_price_change_percent = Decimal("1.5")

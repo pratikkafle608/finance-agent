@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from datetime import date, time
 from decimal import Decimal
 
+from accounts.models import Account
+
 from ..models import Transaction
 from .categorization import Categorizer
 from .csv_detect import CsvFormatError, Layout, detect_layout, indicator_sign, parse_date, parse_time
@@ -49,23 +51,54 @@ def _compute_import_hash(account_id, transaction_date, description, amount, occu
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _row_amount(layout: Layout, cells: list[str]) -> Decimal | None:
+def _raw_amount(layout: Layout, cells: list[str]) -> Decimal | None:
+    """The amount as the file writes it, before any sign convention."""
     if "amount" in layout.columns:
-        amount = layout.amount(cells, "amount")
-        if amount is None:
-            return None
-    else:
-        debit, credit = layout.amount(cells, "debit"), layout.amount(cells, "credit")
-        if debit is None and credit is None:
-            return None
-        # Some banks write debits as negatives already, some as positives.
-        amount = abs(credit or Decimal("0")) - abs(debit or Decimal("0"))
+        return layout.amount(cells, "amount")
+    debit, credit = layout.amount(cells, "debit"), layout.amount(cells, "credit")
+    if debit is None and credit is None:
+        return None
+    # Some banks write debits as negatives already, some as positives.
+    return abs(credit or Decimal("0")) - abs(debit or Decimal("0"))
 
+
+def _sign_convention(layout: Layout, account) -> int | None:
+    """How to read the file's signs: 1 keeps them, -1 flips them (card
+    statements write charges as positive), None means amounts are unsigned
+    and each row's indicator decides.
+
+    A Type column only covers the values we know ("Purchase", not
+    "Interest"), so rather than trusting it row by row it's used to learn
+    which way the whole file leans.
+    """
+    amounts = [
+        (amount, indicator_sign(layout.cell(cells, "indicator")))
+        for _, cells in layout.rows
+        if (amount := _raw_amount(layout, cells))
+    ]
+    if not any(amount < 0 for amount, _ in amounts) or not any(amount > 0 for amount, _ in amounts):
+        return None if "indicator" in layout.columns else 1
+    if "indicator" in layout.columns:
+        agree = sum(1 for amount, sign in amounts if amount * sign > 0)
+        disagree = sum(1 for amount, sign in amounts if amount * sign < 0)
+        return -1 if disagree > agree else 1
+    if "amount" in layout.columns and account.account_type == Account.AccountType.CREDIT_CARD:
+        positive = sum(1 for amount, _ in amounts if amount > 0)
+        return -1 if positive > len(amounts) / 2 else 1
+    return 1
+
+
+def _row_amount(layout: Layout, cells: list[str], convention: int | None) -> Decimal | None:
+    amount = _raw_amount(layout, cells)
+    if amount is None:
+        return None
+    if convention is not None:
+        return amount * convention
     sign = indicator_sign(layout.cell(cells, "indicator"))
     return abs(amount) * sign if sign else amount
 
 
-def _parse_row(layout: Layout, cells: list[str]) -> ParsedRow | str:
+def _parse_row(layout: Layout, cells: list[str], convention: int | None) -> ParsedRow | str:
     """The row as a transaction, or the reason it can't be one."""
     raw_date = layout.cell(cells, "date")
     description = layout.cell(cells, "description") or next(
@@ -75,7 +108,7 @@ def _parse_row(layout: Layout, cells: list[str]) -> ParsedRow | str:
     if not transaction_date or not description:
         return "missing or invalid date or description"
 
-    amount = _row_amount(layout, cells)
+    amount = _row_amount(layout, cells, convention)
     if amount is None:
         return "invalid amount"
 
@@ -106,10 +139,11 @@ def import_transactions_csv(account, file_obj) -> ImportResult:
         return result
     result.columns = layout.describe()
 
+    convention = _sign_convention(layout, account)
     seen_rows = Counter()
     categorizer = Categorizer(account.owner)
     for line_num, cells in layout.rows:
-        row = _parse_row(layout, cells)
+        row = _parse_row(layout, cells, convention)
         if isinstance(row, str):
             result.skip(f"line {line_num}: {row}")
             continue

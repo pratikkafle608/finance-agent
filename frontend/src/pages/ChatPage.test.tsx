@@ -73,7 +73,7 @@ describe("ChatPage", () => {
     const { unmount } = renderChat();
     await user.type(screen.getByLabelText("Ask about your finances"), "hello{Enter}");
     await screen.findByText("Saved answer");
-    await waitFor(() => expect(localStorage.getItem("finance-agent.chat.1")).toContain("Saved answer"));
+    await waitFor(() => expect(localStorage.getItem("selfonomics.chat.1")).toContain("Saved answer"));
     unmount();
     renderChat();
     expect(screen.getByText("Saved answer")).toBeInTheDocument();

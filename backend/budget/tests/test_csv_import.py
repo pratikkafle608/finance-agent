@@ -164,6 +164,41 @@ class FlexibleFormatImportTests(TestCase):
         self.assertEqual(rows["Grocer"].amount, Decimal("-45.20"))
         self.assertEqual(rows["Salary"].amount, Decimal("3000.00"))
 
+    def test_card_statement_signs_flip_when_type_column_disagrees(self):
+        # Capital One: charges positive, credits negative; only "Purchase" is
+        # a known indicator, yet Interest/Payment rows must flip with it.
+        _, rows = self.imported(
+            "Transaction Date,Description,Type,Amount\n"
+            "2026-02-02,WAL-MART,Purchase,2.50\n2026-02-03,PARCHMENT,Purchase,6.00\n"
+            "2026-02-16,Payment received. Thank you!,Payment,-1000.00\n"
+            "2026-03-02,INTEREST CHARGE ON PURCHASES,Interest,66.52\n"
+            "2026-03-13,CREDIT-CASH BACK REWARD,Rewards Credit,-12.84\n"
+        )
+        self.assertEqual(rows["WAL-MART"].amount, Decimal("-2.50"))
+        self.assertEqual(rows["Payment received. Thank you!"].amount, Decimal("1000.00"))
+        self.assertEqual(rows["INTEREST CHARGE ON PURCHASES"].amount, Decimal("-66.52"))
+        self.assertEqual(rows["CREDIT-CASH BACK REWARD"].amount, Decimal("12.84"))
+
+    def test_signed_amounts_kept_when_type_column_agrees(self):
+        _, rows = self.imported(
+            "Date,Description,Type,Amount\n2026-09-01,Grocer,Sale,-45.20\n2026-09-02,Thanks,Payment,300\n"
+        )
+        self.assertEqual(rows["Grocer"].amount, Decimal("-45.20"))
+        self.assertEqual(rows["Thanks"].amount, Decimal("300.00"))
+
+    def test_credit_card_without_indicator_uses_statement_convention(self):
+        text = "Date,Description,Amount\n2026-09-01,Grocer,45.20\n2026-09-02,Cafe,4.50\n2026-09-03,PAYMENT,-300\n"
+        self.account.account_type = Account.AccountType.CREDIT_CARD
+        self.account.save()
+        _, rows = self.imported(text)
+        self.assertEqual(rows["Grocer"].amount, Decimal("-45.20"))
+        self.assertEqual(rows["PAYMENT"].amount, Decimal("300.00"))
+
+    def test_checking_account_with_mostly_deposits_is_not_flipped(self):
+        _, rows = self.imported("Date,Description,Amount\n2026-09-01,Pay,2000\n2026-09-15,Pay 2,2000\n2026-09-20,Rent,-900\n")
+        self.assertEqual(rows["Pay"].amount, Decimal("2000.00"))
+        self.assertEqual(rows["Rent"].amount, Decimal("-900.00"))
+
     def test_time_from_datetime_column_or_separate_time_column(self):
         _, rows = self.imported("Started Date,Description,Amount\n2026-09-01T14:32:05Z,Uber,-12.40\n")
         self.assertEqual((rows["Uber"].date, rows["Uber"].time), (date(2026, 9, 1), time(14, 32, 5)))

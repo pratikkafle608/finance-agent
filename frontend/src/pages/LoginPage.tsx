@@ -29,7 +29,7 @@ export default function LoginPage() {
           <BrandMark size={24} />
         </div>
         <div>
-          <h1>Welcome back</h1>
+          <h1>Welcome to Selfonomics</h1>
           <p>Sign in to your private finance assistant.</p>
         </div>
         {error && <ErrorBanner message={error} />}
