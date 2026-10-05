@@ -72,6 +72,32 @@ class MerchantKeyTests(SimpleTestCase):
             with self.subTest(description=description):
                 self.assertEqual(merchant_key(description), key)
 
+    def test_city_and_state_are_dropped_even_when_run_together(self):
+        cases = {
+            "SQ *MERCADO LA FETexarkanaTX": "mercado la fe",
+            "COLIMAS MEXICAN FOODTEXARKANATX": "colimas mexican food",
+            "INDIA BAZAAR PLANO Plano TX": "india bazaar",
+            "INDIA BAZAAR MCKINNEY MCKINNEY TX": "india bazaar",
+            "aliexpressSan MateoCA": "aliexpress",
+            "aliexpress Wilmington DE": "aliexpress",
+            "TST*LOCAL HABIT COFFEENashTX": "local habit coffee",
+            "PRINCE PARKER & ASSOCISALT LAKE CITUT": "prince parker associ",
+            "OW *joyagoo.comCOVENTRYGBR": "joyagoo",
+        }
+        for description, key in cases.items():
+            with self.subTest(description=description):
+                self.assertEqual(merchant_key(description), key)
+
+    def test_unknown_or_unattached_places_are_left_alone(self):
+        cases = {
+            # BELL is a California city, but here it's part of the name, not the city field.
+            "DD *DOORDASH TACOBELL8559731040CA": "doordash tacobell",
+            "CITY OF TEXARKANA TX": "city of texarkana",
+        }
+        for description, key in cases.items():
+            with self.subTest(description=description):
+                self.assertEqual(merchant_key(description), key)
+
 
 class CatalogTests(SimpleTestCase):
     def test_longest_keyword_wins(self):
