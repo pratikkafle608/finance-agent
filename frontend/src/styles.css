@@ -1217,3 +1217,16 @@ table.data .num {
     gap: 2px;
   }
 }
+
+.analysis-facts {
+  margin: 12px 0 0;
+}
+.analysis-facts .thinking-body {
+  color: var(--text-2);
+  white-space: normal;
+  max-height: none;
+}
+.analysis-facts ul {
+  margin: 4px 0 10px;
+  padding-left: 18px;
+}

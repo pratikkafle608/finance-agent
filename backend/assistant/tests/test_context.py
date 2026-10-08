@@ -183,3 +183,40 @@ class GoalsContextTests(TestCase):
             "- Emergency fund: saved 1500.00 of 6000.00 (remaining 4500.00, target date 2027-06-01)",
             build_context(user, FINANCIAL_ADVICE),
         )
+
+
+class StockAnalysesTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user("alice")
+        self.symbols = [Symbol.objects.create(ticker=t, name=f"{t} Inc.") for t in ("AAPL", "MSFT", "NVDA", "AMZN")]
+        for symbol in self.symbols:
+            WatchlistItem.objects.create(owner=self.user, symbol=symbol)
+
+    def analyses(self, user, intent, tickers=()):
+        with mock.patch.object(context, "analyze_ticker", return_value={"stub": True}) as analyze, \
+                mock.patch.object(context, "describe_analysis", return_value=["Return: up 1.0%."]), \
+                mock.patch.object(context, "analysis_flags", return_value={"rsi": "neutral"}), \
+                mock.patch.object(context, "get_or_create_symbol", side_effect=lambda t: Symbol.objects.get(ticker=t)):
+            result = context.stock_analyses(user, intent, tickers)
+        return result, analyze
+
+    def test_named_tickers_are_analyzed(self):
+        result, analyze = self.analyses(self.user, FINANCIAL_ADVICE, ["MSFT"])
+        self.assertEqual(result, [{"ticker": "MSFT", "name": "MSFT Inc.", "facts": ["Return: up 1.0%."], "flags": {"rsi": "neutral"}}])
+        analyze.assert_called_once_with("MSFT", fetch=True)
+
+    def test_market_question_without_tickers_uses_the_start_of_the_watchlist(self):
+        result, _ = self.analyses(self.user, MARKET)
+        self.assertEqual(len(result), context.MAX_ANALYZED_SYMBOLS)
+
+    def test_other_questions_get_no_analysis(self):
+        self.assertEqual(self.analyses(self.user, SPENDING_SUMMARY)[0], [])
+
+    def test_anonymous_users_only_get_cached_analyses(self):
+        _, analyze = self.analyses(None, MARKET, ["AAPL"])
+        analyze.assert_called_once_with("AAPL", fetch=False)
+
+    def test_analysis_section_lands_in_the_context(self):
+        text = build_context(self.user, MARKET, analyses=[{"ticker": "AAPL", "name": "Apple", "facts": ["Return: up 1.0%."]}])
+        self.assertIn("Stock analysis (computed by the pandas and ta libraries", text)
+        self.assertIn("AAPL (Apple):\n- Return: up 1.0%.", text)

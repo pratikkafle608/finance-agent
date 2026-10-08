@@ -10,7 +10,8 @@ from django.views.decorators.http import require_GET, require_POST
 
 from market.models import Symbol
 
-from .context import build_context
+from .context import build_context, stock_analyses
+from .factcheck import contradicted_directions, contradicted_readings, misattributed_numbers, unsupported_numbers
 from .intent import GENERAL, classify_intent, extract_tickers
 from .think import ThinkTagFilter
 
@@ -30,6 +31,21 @@ SYSTEM_PREAMBLE = (
     "suggestions when asked; for investment decisions, briefly note the main "
     "risk and that this is not professional advice."
 )
+
+# Placed right before the question when the context has stock analysis: the
+# libraries did the maths, the model only rewords it.
+STOCK_INSTRUCTIONS = (
+    "Answer using the Stock analysis above, in a short plain-English reply of a few "
+    "sentences: how the stock did over the past year compared with the S&P 500, how "
+    "risky it has been (volatility, worst drop, beta, Sharpe ratio) and what the trend "
+    "and momentum readings say. Copy every number exactly as the analysis writes it, "
+    "keeping its % sign and its up/down wording. Keep each reading's meaning: don't call "
+    "a reading bullish, bearish, risky or safe unless the analysis says so, and don't "
+    "confuse beta with volatility. Do not calculate new numbers, give price targets or "
+    "predict future prices."
+)
+# Added by the server, not left to the model, so every stock answer carries it.
+STOCK_DISCLAIMER = "\n\n_This describes past prices; it isn't investment advice._"
 
 
 MAX_HISTORY_MESSAGES = 6
@@ -52,7 +68,7 @@ def clean_history(raw) -> list[dict]:
     return turns[-MAX_HISTORY_MESSAGES:]
 
 
-def build_prompt(message: str, context: str, history: list[dict]) -> str:
+def build_prompt(message: str, context: str, history: list[dict], stock_analysis: bool = False) -> str:
     if not context and not history:
         return message
     sections = []
@@ -61,8 +77,34 @@ def build_prompt(message: str, context: str, history: list[dict]) -> str:
     if history:
         lines = [f"{'User' if t['role'] == 'user' else 'Assistant'}: {t['content']}" for t in history]
         sections.append("### Conversation so far\n" + "\n".join(lines))
+    if stock_analysis:
+        sections.append(f"### How to answer\n{STOCK_INSTRUCTIONS}")
     sections.append(f"### Question\n{message}")
     return "\n\n".join(sections)
+
+
+def analysis_answer(analyses: list[dict]) -> str:
+    """The analysis in its exact library wording, as a Markdown reply."""
+    blocks = [f"**{a['ticker']} ({a['name']})**\n" + "\n".join(f"- {fact}" for fact in a["facts"]) for a in analyses]
+    return "\n\n".join(blocks) + STOCK_DISCLAIMER
+
+
+def shared_flags(analyses: list[dict]) -> dict:
+    """Verdicts every analyzed stock shares: with two stocks, "overbought"
+    may be true of the other one, so only common verdicts can be checked."""
+    flags = [a["flags"] for a in analyses]
+    return {key: value for key, value in flags[0].items() if value is not None and all(f[key] == value for f in flags)}
+
+
+def check_answer(answer: str, prompt: str, context: str, analyses: list[dict]) -> list[str]:
+    """What in the model's answer the analysis doesn't support: figures it
+    doesn't contain, moves in the wrong direction, readings it contradicts."""
+    problems = [f"{n} isn't in the analysis" for n in unsupported_numbers(answer, prompt)]
+    problems += [f"{n} has the wrong direction" for n in contradicted_directions(answer, context)]
+    facts = [fact for a in analyses for fact in a["facts"]]
+    problems += [f"{n} is attached to the wrong measure" for n in misattributed_numbers(answer, facts)]
+    problems += [f'"{p}" contradicts the analysis' for p in contradicted_readings(answer, shared_flags(analyses))]
+    return problems
 
 
 # Rough prompt size in tokens (numbers and tables run ~3 characters per
@@ -144,11 +186,15 @@ async def chat(request):
                 intent, tickers = previous_intent, tickers or previous_tickers
                 break
     previous_question = next((t["content"] for t in reversed(history) if t["role"] == "user"), "")
-    context = await sync_to_async(build_context)(user, intent, tickers, message, previous_question)
-    prompt = build_prompt(message, context, history)
+    analyses = await sync_to_async(stock_analyses)(user, intent, tickers)
+    context = await sync_to_async(build_context)(user, intent, tickers, message, previous_question, analyses)
+    prompt = build_prompt(message, context, history, stock_analysis=bool(analyses))
 
     async def event_stream():
         yield f"event: meta\ndata: {json.dumps({'intent': intent, 'tickers': tickers})}\n\n"
+        if analyses:
+            # The exact figures, shown beside whatever the model writes.
+            yield f"event: analysis\ndata: {json.dumps({'stocks': analyses})}\n\n"
 
         think_filter = ThinkTagFilter()
         url = f"{settings.OLLAMA_HOST}/api/generate"
@@ -159,6 +205,7 @@ async def chat(request):
             "options": {"num_ctx": context_window(prompt)},
         }
         error = None
+        answer = []
 
         try:
             async with httpx.AsyncClient(timeout=None) as client:
@@ -180,6 +227,7 @@ async def chat(request):
                                 yield f"event: thinking\ndata: {json.dumps({'token': data['thinking']})}\n\n"
                             visible = think_filter.feed(data.get("response", ""))
                             if visible:
+                                answer.append(visible)
                                 yield f"data: {json.dumps({'token': visible})}\n\n"
                             if data.get("done"):
                                 break
@@ -192,7 +240,19 @@ async def chat(request):
         # stop waiting.
         tail = think_filter.flush()
         if tail:
+            answer.append(tail)
             yield f"data: {json.dumps({'token': tail})}\n\n"
+        if analyses:
+            # The model only rewords the analysis; if it changed a figure (or
+            # wrote nothing), the exact library wording replaces its answer.
+            text = "".join(answer)
+            problems = check_answer(text, prompt, context, analyses) if text.strip() else ["the model gave no answer"]
+            if problems:
+                logger.info("replacing stock answer: %s", "; ".join(problems))
+                replacement = {"content": analysis_answer(analyses), "problems": problems}
+                yield f"event: replace\ndata: {json.dumps(replacement)}\n\n"
+            else:
+                yield f"data: {json.dumps({'token': STOCK_DISCLAIMER})}\n\n"
         if error:
             yield f"event: error\ndata: {json.dumps({'error': error})}\n\n"
         yield "event: done\ndata: {}\n\n"

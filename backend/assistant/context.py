@@ -7,6 +7,7 @@ from django.utils import timezone
 from accounts.models import Account
 from budget.models import Budget, Goal, Transaction
 from market.models import Symbol
+from market.services.analysis import analysis_flags, analyze_ticker, describe_analysis
 from market.services.ingest import get_or_create_symbol, ingest_symbol, refresh_quote
 from market.tasks import enqueue, summarize_news_task
 
@@ -17,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 QUOTE_MAX_AGE = timedelta(minutes=15)
 HEADLINES_PER_SYMBOL = 3
+# Each analysis is up to three Yahoo downloads when not cached.
+MAX_ANALYZED_SYMBOLS = 3
 
 
 def _current_month_start() -> date:
@@ -132,16 +135,79 @@ def _market_snapshot(user, tickers) -> str:
     return "Market data (quotes and recent headlines):\n" + "\n".join(blocks)
 
 
-def build_context(user, intent: str, tickers=(), question: str = "", previous_question: str = "") -> str:
+def stock_analyses(user, intent: str, tickers=()) -> list[dict]:
+    """Risk/return and indicator analysis for the stocks a question is about:
+    the tickers it names or, for a market question naming none, the start of
+    the watchlist. Each is {ticker, name, facts, flags}: facts are the exact
+    sentences from describe_analysis, flags its verdicts. Anonymous users only get analyses
+    already cached, so they can't trigger Yahoo downloads."""
+    if tickers:
+        symbols = []
+        for ticker in tickers:
+            try:
+                if user is None:
+                    symbol = Symbol.objects.filter(ticker=ticker).first()
+                else:
+                    symbol = get_or_create_symbol(ticker)
+            except Exception:
+                logger.warning("symbol lookup failed for %s", ticker, exc_info=True)
+                symbol = None
+            if symbol is not None:
+                symbols.append(symbol)
+    elif intent == MARKET and user is not None:
+        symbols = [item.symbol for item in user.watchlist_items.select_related("symbol")]
+    else:
+        symbols = []
+
+    analyses = []
+    for symbol in symbols[:MAX_ANALYZED_SYMBOLS]:
+        try:
+            result = analyze_ticker(symbol.ticker, fetch=user is not None)
+        except Exception:
+            logger.warning("analysis failed for %s", symbol.ticker, exc_info=True)
+            result = None
+        if result is not None:
+            analyses.append(
+                {
+                    "ticker": symbol.ticker,
+                    "name": symbol.name or symbol.ticker,
+                    "facts": describe_analysis(result, symbol.currency or "USD"),
+                    "flags": analysis_flags(result),
+                }
+            )
+    return analyses
+
+
+def analysis_section(analyses) -> str:
+    blocks = [f"{a['ticker']} ({a['name']}):\n" + "\n".join(f"- {fact}" for fact in a["facts"]) for a in analyses]
+    return (
+        "Stock analysis (computed by the pandas and ta libraries from daily prices; "
+        "these figures and readings are exact - copy them, don't recalculate):\n" + "\n".join(blocks)
+    )
+
+
+def build_context(
+    user, intent: str, tickers=(), question: str = "", previous_question: str = "", analyses=()
+) -> str:
     """A grounded snapshot for the model to answer from. Signed-in users'
     questions always get their own data - totals over every imported
     transaction, the rows the question is about (or all of them), balances,
     budgets and goals - whatever the intent, so any question about their
     money is answered from their records. Market data is added for market
-    and advice questions. Anonymous users only get public market data.
+    and advice questions; a market question with stock analysis gets just
+    balances, quotes and the analysis. Anonymous users only get public
+    market data.
     """
     if user is None:
-        return _market_snapshot(None, tickers) if intent == MARKET else ""
+        sections = [_market_snapshot(None, tickers)] if intent == MARKET else []
+        if analyses:
+            sections.append(analysis_section(analyses))
+        return "\n\n".join(sections)
+
+    if intent == MARKET and analyses:
+        # A question about a stock itself: the transaction history would only
+        # crowd the analysis for the small model. Advice questions keep it.
+        return "\n\n".join([_account_balances(user), _market_snapshot(user, tickers), analysis_section(analyses)])
 
     sections = [
         _account_balances(user),
@@ -151,4 +217,6 @@ def build_context(user, intent: str, tickers=(), question: str = "", previous_qu
     ]
     if intent in (MARKET, FINANCIAL_ADVICE) or tickers:
         sections.append(_market_snapshot(user, tickers))
+    if analyses:
+        sections.append(analysis_section(analyses))
     return "\n\n".join(sections)

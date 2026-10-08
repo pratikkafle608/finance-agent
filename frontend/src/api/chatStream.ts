@@ -2,8 +2,13 @@ import { requestHeaders } from "./client";
 
 export type ChatTurn = { role: "user" | "assistant"; content: string };
 
+/** A stock's analysis in the exact wording the backend computed. */
+export type StockFacts = { ticker: string; name: string; facts: string[] };
+
 export type ChatEvent =
   | { type: "meta"; intent: string; tickers: string[] }
+  | { type: "analysis"; stocks: StockFacts[] }
+  | { type: "replace"; content: string; problems: string[] }
   | { type: "thinking"; token: string }
   | { type: "token"; token: string }
   | { type: "error"; error: string }
@@ -49,6 +54,10 @@ function parseBlock(block: string): ChatEvent | null {
   switch (name) {
     case "meta":
       return { type: "meta", intent: String(data.intent ?? ""), tickers: (data.tickers as string[]) ?? [] };
+    case "analysis":
+      return { type: "analysis", stocks: (data.stocks as StockFacts[]) ?? [] };
+    case "replace":
+      return { type: "replace", content: String(data.content ?? ""), problems: (data.problems as string[]) ?? [] };
     case "thinking":
       return { type: "thinking", token: String(data.token ?? "") };
     case "error":

@@ -31,6 +31,35 @@ function ThinkingPanel({ message }: { message: ChatMessage }) {
   );
 }
 
+/** The exact figures from the analysis libraries, so the reworded answer can be checked at a glance. */
+function AnalysisFacts({ message }: { message: ChatMessage }) {
+  if (!message.analysis?.length) return null;
+  return (
+    <details className="thinking analysis-facts">
+      <summary>
+        <ChartLine size={14} />
+        Exact figures from the analysis ({message.analysis.map((s) => s.ticker).join(", ")})
+        <ChevronDown size={14} />
+      </summary>
+      <div className="thinking-body">
+        {message.analysis.map((stock) => (
+          <div key={stock.ticker}>
+            <strong>
+              {stock.ticker} · {stock.name}
+            </strong>
+            <ul>
+              {stock.facts.map((fact) => (
+                <li key={fact}>{fact}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        <div className="muted small">Computed with pandas and the ta library from daily Yahoo Finance prices.</div>
+      </div>
+    </details>
+  );
+}
+
 function AssistantMessage({ message }: { message: ChatMessage }) {
   const label = message.intent ? INTENT_LABELS[message.intent] : undefined;
   const typing = message.status === "answering";
@@ -56,6 +85,12 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
             <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
           </div>
         )}
+        {message.corrected?.length ? (
+          <div className="muted small" role="note" style={{ marginTop: 8 }}>
+            The model's wording changed some figures ({message.corrected.join("; ")}), so this shows the analysis exactly as computed.
+          </div>
+        ) : null}
+        <AnalysisFacts message={message} />
         {message.error && (
           <div className="error-banner" role="alert" style={{ marginTop: message.content ? 10 : 0 }}>
             <TriangleAlert size={16} style={{ flex: "none", marginTop: 2 }} />

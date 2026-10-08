@@ -132,3 +132,49 @@ class AnalysisApiTests(APITestCase):
     def test_requires_authentication(self):
         self.client.force_authenticate(None)
         self.assertEqual(self.client.get(f"/api/market/symbols/{self.symbol.id}/analysis/").status_code, 403)
+
+
+def sample_result(**risk_overrides):
+    risk = {
+        "start": "2025-10-06", "end": "2026-10-07", "total_return": 0.3164, "annualized_return": 0.3164,
+        "volatility": 0.2465, "max_drawdown": -0.138, "max_drawdown_peak": "2025-12-02",
+        "max_drawdown_trough": "2026-01-20", "sharpe": 1.12, "beta": 0.68, "correlation": 0.36,
+        "risk_free_rate": 0.0404, "benchmark_return": 0.1512, "benchmark_volatility": 0.1588,
+    }
+    indicators = {"close": 336.67, "sma50": 322.2362, "sma200": 289.7328, "rsi": 57.7, "macd": 3.28,
+                  "macd_signal": 4.10, "macd_hist": -0.82, "bb_upper": 341.7, "bb_middle": 334.5, "bb_lower": 327.2}
+    return {"as_of": "2026-10-07", "benchmark": "SPY", "risk": {**risk, **risk_overrides},
+            "indicators": indicators, "signals": signals(indicators), "series": []}
+
+
+class DescribeAnalysisTests(SimpleTestCase):
+    def test_states_each_figure_with_its_direction(self):
+        text = "\n".join(analysis.describe_analysis(sample_result()))
+        for expected in [
+            "Last close: 336.67 USD on Oct 7, 2026.",
+            "Return over the past year (Oct 6, 2025 to Oct 7, 2026): up 31.6%.",
+            "The S&P 500 (SPY) over the same dates: up 15.1%.",
+            "Volatility over the past year: 24.6% annualized (how much the price swings); it is more volatile than the S&P 500, whose volatility was 15.9%.",
+            "Worst drop: down 13.8% from its peak on Dec 2, 2025 to its low on Jan 20, 2026.",
+            "Sharpe ratio: 1.12, strong return for the risk taken, measured against the 4.0% Treasury bill rate.",
+            "Beta vs the S&P 500: 0.68, meaning that when the market moved, this stock on average moved 0.68 times as much",
+            "Price is above its 50-day average of 322.24 and above its 200-day average of 289.73.",
+            "MACD: MACD below its signal line (momentum fading).",
+        ]:
+            self.assertIn(expected, text)
+
+    def test_losses_read_as_down_and_missing_figures_are_skipped(self):
+        lines = analysis.describe_analysis(sample_result(total_return=-0.052, sharpe=None, beta=None, benchmark_return=None))
+        text = "\n".join(lines)
+        self.assertIn("down 5.2%", text)
+        self.assertNotIn("Sharpe", text)
+        self.assertNotIn("Beta", text)
+        self.assertNotIn("same dates", text)
+
+
+class AnalysisFlagsTests(SimpleTestCase):
+    def test_verdicts_follow_the_indicators(self):
+        self.assertEqual(
+            analysis.analysis_flags(sample_result()),
+            {"more_volatile": True, "trend": "up", "cross": "golden", "rsi": "neutral", "macd": "down"},
+        )

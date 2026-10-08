@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { streamChat, type ChatTurn } from "../api/chatStream";
+import { streamChat, type ChatTurn, type StockFacts } from "../api/chatStream";
 
 export type ChatMessage = {
   id: string;
@@ -9,6 +9,10 @@ export type ChatMessage = {
   thinkingMs?: number;
   intent?: string;
   tickers?: string[];
+  /** Exact analysis figures the answer was written from. */
+  analysis?: StockFacts[];
+  /** Why the model's wording was replaced by the exact analysis, if it was. */
+  corrected?: string[];
   error?: string;
   status?: "thinking" | "answering" | "done";
 };
@@ -91,6 +95,12 @@ export function ChatProvider({ userId, children }: { userId: number; children: R
           switch (event.type) {
             case "meta":
               patch(replyId, (m) => ({ ...m, intent: event.intent, tickers: event.tickers }));
+              break;
+            case "analysis":
+              patch(replyId, (m) => ({ ...m, analysis: event.stocks }));
+              break;
+            case "replace":
+              patch(replyId, (m) => ({ ...m, content: event.content, corrected: event.problems }));
               break;
             case "thinking":
               patch(replyId, (m) => ({ ...m, thinking: (m.thinking ?? "") + event.token }));
