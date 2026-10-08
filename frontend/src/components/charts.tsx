@@ -167,3 +167,53 @@ export function PriceChart({ points, currency, up }: { points: { t: string; clos
     </ResponsiveContainer>
   );
 }
+
+export const INDICATOR_LINES = [
+  { key: "close", label: "Close", color: "var(--text-2)", dashed: false },
+  { key: "sma50", label: "50-day avg", color: "var(--chart-1)", dashed: false },
+  { key: "sma200", label: "200-day avg", color: "var(--chart-2)", dashed: false },
+  { key: "bb_upper", label: "Upper band", color: "var(--muted)", dashed: true },
+  { key: "bb_lower", label: "Lower band", color: "var(--muted)", dashed: true },
+] as const;
+
+type IndicatorPoint = { t: string; close: number; sma50: number | null; sma200: number | null; bb_upper: number | null; bb_lower: number | null };
+
+/** Daily closes with moving averages and Bollinger Bands; null values leave gaps. */
+export function IndicatorChart({ series, currency }: { series: IndicatorPoint[]; currency: string }) {
+  return (
+    <ResponsiveContainer width="100%" height={240}>
+      <LineChart data={series} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+        <CartesianGrid {...GRID} />
+        <XAxis dataKey="t" {...AXIS} tickFormatter={dayLabel} minTickGap={48} />
+        <YAxis {...AXIS} axisLine={false} width={64} domain={["auto", "auto"]} tickFormatter={(v: number) => money(v, currency)} />
+        <Tooltip
+          cursor={{ stroke: "var(--border-strong)", strokeWidth: 1 }}
+          content={({ active, payload, label }: TipProps) =>
+            active && payload?.length ? (
+              <ChartTooltip
+                title={dayLabel(String(label))}
+                rows={payload
+                  .filter((p) => p.value !== null && p.value !== undefined)
+                  .map((p) => ({ label: String(p.name), value: money(Number(p.value), currency), color: String(p.color) }))}
+              />
+            ) : null
+          }
+        />
+        {INDICATOR_LINES.map((line) => (
+          <Line
+            key={line.key}
+            type="linear"
+            dataKey={line.key}
+            name={line.label}
+            stroke={line.color}
+            strokeWidth={line.key === "close" ? 2 : 1.5}
+            strokeDasharray={line.dashed ? "4 4" : undefined}
+            dot={false}
+            activeDot={line.key === "close" ? { r: 4, stroke: "var(--surface)", strokeWidth: 2, fill: line.color } : false}
+            isAnimationActive={false}
+          />
+        ))}
+      </LineChart>
+    </ResponsiveContainer>
+  );
+}

@@ -6,6 +6,7 @@ import { useApi } from "../lib/useApi";
 import { money, percent, relativeTime } from "../lib/format";
 import { AskAssistant, Card, ErrorBanner, PageHeader, Skeleton } from "../components/ui";
 import { PriceChart } from "../components/charts";
+import { StockAnalysisCard } from "../components/StockAnalysisCard";
 
 const RANGES: HistoryRange[] = ["5d", "1mo", "6mo", "1y"];
 
@@ -222,6 +223,8 @@ export default function MarketPage() {
             </Card>
           </div>
         )}
+
+        {selected && <StockAnalysisCard symbolId={selected.symbol.id} currency={selected.symbol.currency} />}
 
         <AskAssistant
           questions={[
