@@ -1,6 +1,6 @@
 """The user's own transactions, prepared for the assistant to answer from.
 
-The model (deepseek-r1:1.5b by default) reads tables well but adds up
+The model (qwen2.5:3b by default) reads tables well but adds up
 numbers badly, so everything it might need to total is computed here with
 pandas: monthly and per-category totals, top merchants, recurring charges.
 On top of that it gets raw rows: every transaction when the history is

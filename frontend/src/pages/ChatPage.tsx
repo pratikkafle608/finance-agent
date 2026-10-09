@@ -226,7 +226,7 @@ export default function ChatPage() {
           )}
         </form>
         <div className="composer-hint">
-          Runs locally on DeepSeek-R1 via Ollama · Enter to send, Shift+Enter for a new line · Not professional advice
+          Runs locally on Qwen 2.5 via Ollama · Enter to send, Shift+Enter for a new line · Not professional advice
         </div>
       </div>
     </div>

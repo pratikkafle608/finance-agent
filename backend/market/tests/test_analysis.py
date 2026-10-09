@@ -176,5 +176,5 @@ class AnalysisFlagsTests(SimpleTestCase):
     def test_verdicts_follow_the_indicators(self):
         self.assertEqual(
             analysis.analysis_flags(sample_result()),
-            {"more_volatile": True, "trend": "up", "cross": "golden", "rsi": "neutral", "macd": "down"},
+            {"more_volatile": True, "trend": "up", "cross": "golden", "rsi": "neutral", "macd": "down", "beta": "low"},
         )

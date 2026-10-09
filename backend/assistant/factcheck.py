@@ -101,10 +101,15 @@ _MARKET = r"(?:the )?(?:market|s&p(?: 500)?)"
 # Trend "up" means above both averages, "down" below both.
 _AVERAGE = r"(?:its |the |both )?(?:(?:50|200)-day|moving)"
 _CONTRADICTIONS = {
-    ("more_volatile", True): rf"less volatile|lower volatility|less risky than {_MARKET}|safer than {_MARKET}|more stable than {_MARKET}",
+    ("more_volatile", True): (
+        rf"less volatile|lower volatility|less risky than {_MARKET}|safer than {_MARKET}|more stable than {_MARKET}"
+        r"|not (?:considered |very |particularly )?risky|low[- ]risk|low volatility"
+    ),
     ("more_volatile", False): rf"more volatile|higher volatility|riskier than {_MARKET}|more risky than {_MARKET}",
     ("trend", "up"): rf"downtrend|downward trend|down-trend|sideways|bearish trend|trending (?:down|lower)|below {_AVERAGE}",
     ("trend", "down"): rf"uptrend|upward trend|up-trend|sideways|bullish trend|trending (?:up|higher)|above {_AVERAGE}",
+    ("beta", "low"): r"(?:above-average|high|higher|elevated) beta|beta (?:is )?(?:above|over|greater than) 1",
+    ("beta", "high"): r"(?:below-average|low|lower) beta|beta (?:is )?(?:below|under|less than) 1",
     ("cross", "golden"): r"death cross",
     ("cross", "death"): r"golden cross",
     ("rsi", "neutral"): r"overbought|oversold",

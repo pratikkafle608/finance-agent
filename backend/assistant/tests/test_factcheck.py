@@ -59,7 +59,7 @@ class DirectionTests(SimpleTestCase):
 
 
 class ReadingTests(SimpleTestCase):
-    FLAGS = {"more_volatile": True, "trend": "up", "cross": "golden", "rsi": "neutral", "macd": "down"}
+    FLAGS = {"more_volatile": True, "trend": "up", "cross": "golden", "rsi": "neutral", "macd": "down", "beta": "low"}
 
     def test_consistent_readings_pass(self):
         answer = "It is more volatile than the S&P 500, in an uptrend with a golden cross; momentum is fading."
@@ -75,6 +75,10 @@ class ReadingTests(SimpleTestCase):
     def test_misplaced_moving_average_is_caught(self):
         answer = "The price is above its 50-day average but below its 200-day average."
         self.assertEqual(contradicted_readings(answer, self.FLAGS), ["below its 200-day"])
+
+    def test_risk_and_beta_misreadings_are_caught(self):
+        answer = "It is not considered risky, with an above-average beta."
+        self.assertEqual(contradicted_readings(answer, self.FLAGS), ["not considered risky", "above-average beta"])
 
     def test_unknown_verdicts_check_nothing(self):
         self.assertEqual(contradicted_readings("Overbought and sideways.", {}), [])
