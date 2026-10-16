@@ -42,3 +42,23 @@ class AuthApiTests(APITestCase):
         self.csrf_token()
         response = self.client.post("/api/auth/login/", {"username": "alice", "password": "S3cure-pass!"}, format="json")
         self.assertEqual(response.status_code, 403)
+
+
+class SignupTests(APITestCase):
+    def _post(self, username, password):
+        client = APIClient(enforce_csrf_checks=True)
+        client.get("/api/auth/session/")
+        token = client.cookies["csrftoken"].value
+        return client, client.post(
+            "/api/auth/signup/", {"username": username, "password": password}, format="json", HTTP_X_CSRFTOKEN=token
+        )
+
+    def test_signup_creates_user_and_logs_in(self):
+        client, response = self._post("bob", "S3cure-pass!")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(client.get("/api/auth/session/").json()["user"]["username"], "bob")
+
+    def test_signup_rejects_duplicate_and_weak_password(self):
+        self._post("bob", "S3cure-pass!")
+        self.assertEqual(self._post("BOB", "S3cure-pass!")[1].status_code, 400)
+        self.assertEqual(self._post("carol", "123")[1].status_code, 400)

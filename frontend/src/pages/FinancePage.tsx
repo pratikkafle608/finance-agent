@@ -146,6 +146,146 @@ function CsvImport({ accounts, onImported }: { accounts: Account[]; onImported: 
   );
 }
 
+const REPEAT_OPTIONS = [
+  { value: "once", label: "One time" },
+  { value: "", label: "Auto (by type of cost)" },
+  { value: "weekly", label: "Weekly" },
+  { value: "biweekly", label: "Every two weeks" },
+  { value: "monthly", label: "Monthly" },
+  { value: "yearly", label: "Yearly" },
+];
+
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function AddTransactionForm({
+  accounts,
+  categories,
+  onSaved,
+  onCancel,
+}: {
+  accounts: Account[];
+  categories: Category[];
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
+  const blank = { kind: "expense", description: "", amount: "", date: todayISO(), account: "", category: "", frequency: "once", cost_type: "" };
+  const [form, setForm] = useState(blank);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const set = (patch: Partial<typeof blank>) => setForm((f) => ({ ...f, ...patch }));
+  const account = form.account || String(accounts[0]?.id ?? "");
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSaving(true);
+    try {
+      const amount = Math.abs(Number(form.amount));
+      await api("/api/budget/transactions/", {
+        method: "POST",
+        body: {
+          account: Number(account),
+          date: form.date,
+          description: form.description.trim(),
+          amount: (form.kind === "expense" ? -amount : amount).toFixed(2),
+          category: form.category ? Number(form.category) : null,
+          frequency: form.frequency,
+          cost_type: form.kind === "expense" ? form.cost_type : "",
+        },
+      });
+      setForm({ ...blank, date: form.date, account });
+      onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't save the transaction.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!accounts.length) {
+    return <div className="empty">Add an account above before adding transactions.</div>;
+  }
+
+  return (
+    <form onSubmit={submit} style={{ marginBottom: 16 }} aria-label="Add transaction">
+      {error && <ErrorBanner message={error} />}
+      <div className="form-row" style={{ flexWrap: "wrap" }}>
+        <label className="field" style={{ flex: "0 1 130px" }}>
+          Type
+          <select className="select" value={form.kind} onChange={(e) => set({ kind: e.target.value })}>
+            <option value="expense">Expense</option>
+            <option value="income">Income</option>
+          </select>
+        </label>
+        <label className="field" style={{ flex: "2 1 220px" }}>
+          Description
+          <input className="input" required maxLength={255} placeholder="e.g. Netflix subscription" value={form.description} onChange={(e) => set({ description: e.target.value })} />
+        </label>
+        <label className="field" style={{ flex: "0 1 120px" }}>
+          Amount
+          <input className="input" required type="number" min="0.01" step="0.01" placeholder="0.00" value={form.amount} onChange={(e) => set({ amount: e.target.value })} />
+        </label>
+        <label className="field" style={{ flex: "0 1 150px" }}>
+          Date
+          <input className="input" required type="date" value={form.date} onChange={(e) => set({ date: e.target.value })} />
+        </label>
+      </div>
+      <div className="form-row" style={{ flexWrap: "wrap", marginTop: 10 }}>
+        <label className="field" style={{ flex: "1 1 160px" }}>
+          Account
+          <select className="select" value={account} onChange={(e) => set({ account: e.target.value })}>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field" style={{ flex: "1 1 160px" }}>
+          Category
+          <select className="select" value={form.category} onChange={(e) => set({ category: e.target.value })}>
+            <option value="">Auto-detect</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field" style={{ flex: "1 1 170px" }}>
+          Repeats
+          <select className="select" value={form.frequency} onChange={(e) => set({ frequency: e.target.value })}>
+            {REPEAT_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {form.kind === "expense" && (
+          <label className="field" style={{ flex: "1 1 140px" }}>
+            Cost type
+            <select className="select" value={form.cost_type} onChange={(e) => set({ cost_type: e.target.value })}>
+              <option value="">Auto</option>
+              <option value="fixed">Fixed</option>
+              <option value="variable">Variable</option>
+            </select>
+          </label>
+        )}
+        <button className="btn btn-primary" disabled={saving}>
+          <Plus size={16} /> {saving ? "Saving…" : "Save"}
+        </button>
+        <button type="button" className="btn" onClick={onCancel}>
+          Close
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export default function FinancePage() {
   const accounts = useApi<Account[]>("/api/accounts/");
   const categories = useApi<Category[]>("/api/budget/categories/");
@@ -202,6 +342,7 @@ export default function FinancePage() {
       accounts.reload();
     });
 
+  const [adding, setAdding] = useState(false);
   const [autoStatus, setAutoStatus] = useState<string | null>(null);
   const autoCategorize = () =>
     void run(
@@ -363,6 +504,9 @@ export default function FinancePage() {
                   </option>
                 ))}
               </select>
+              <button className="btn btn-primary" onClick={() => setAdding((v) => !v)} aria-expanded={adding} aria-label="Add transaction">
+                <Plus size={16} /> Add
+              </button>
               <button className="btn" onClick={autoCategorize} title="Categorize uncategorized transactions from their descriptions">
                 <Sparkles size={15} /> Auto-categorize
               </button>
@@ -378,6 +522,17 @@ export default function FinancePage() {
             </div>
           }
         >
+          {adding && (
+            <AddTransactionForm
+              accounts={active}
+              categories={categories.data ?? []}
+              onSaved={() => {
+                transactions.reload();
+                categories.reload();
+              }}
+              onCancel={() => setAdding(false)}
+            />
+          )}
           {autoStatus && (
             <div className="small muted" role="status" style={{ marginBottom: 8 }}>
               {autoStatus}
@@ -412,7 +567,14 @@ export default function FinancePage() {
                             </div>
                           )}
                         </td>
-                        <td>{t.description}</td>
+                        <td>
+                          {t.description}
+                          {(t.cost_type || t.recurring) && (
+                            <div className="small muted">
+                              {[t.cost_type && `${t.cost_type} cost`, t.recurring ? "recurring" : ""].filter(Boolean).join(" · ")}
+                            </div>
+                          )}
+                        </td>
                         <td className="muted small">{accountName.get(t.account)}</td>
                         <td>
                           <select

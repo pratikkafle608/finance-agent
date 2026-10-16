@@ -1,4 +1,6 @@
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from rest_framework import permissions, status
@@ -37,6 +39,29 @@ class LoginView(APIView):
             return Response({"error": "Invalid username or password."}, status=status.HTTP_400_BAD_REQUEST)
         login(request, user)
         return Response({"user": _user_payload(user)})
+
+
+@method_decorator(csrf_protect, name="dispatch")
+class SignupView(APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        User = get_user_model()
+        username = str(request.data.get("username", "")).strip()
+        password = request.data.get("password", "")
+        if not username:
+            return Response({"error": "Choose a username."}, status=status.HTTP_400_BAD_REQUEST)
+        if User.objects.filter(username__iexact=username).exists():
+            return Response({"error": "That username is taken."}, status=status.HTTP_400_BAD_REQUEST)
+        candidate = User(username=username)
+        try:
+            validate_password(password, candidate)
+        except ValidationError as exc:
+            return Response({"error": " ".join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
+        candidate.set_password(password)
+        candidate.save()
+        login(request, candidate, backend="django.contrib.auth.backends.ModelBackend")
+        return Response({"user": _user_payload(candidate)}, status=status.HTTP_201_CREATED)
 
 
 class LogoutView(APIView):

@@ -4,7 +4,9 @@ import { BrandMark } from "../components/Layout";
 import { ErrorBanner } from "../components/ui";
 
 export default function LoginPage() {
-  const { login } = useAuth();
+  const { login, signup } = useAuth();
+  const [mode, setMode] = useState<"login" | "signup">("login");
+  const isSignup = mode === "signup";
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -15,9 +17,9 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      await login(username, password);
+      await (isSignup ? signup : login)(username, password);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't sign in.");
+      setError(err instanceof Error ? err.message : "Something went wrong.");
       setBusy(false);
     }
   };
@@ -30,7 +32,7 @@ export default function LoginPage() {
         </div>
         <div>
           <h1>Welcome to Selfonomics</h1>
-          <p>Sign in to your private finance assistant.</p>
+          <p>{isSignup ? "Create an account for your private finance assistant." : "Sign in to your private finance assistant."}</p>
         </div>
         {error && <ErrorBanner message={error} />}
         <label className="field">
@@ -42,7 +44,7 @@ export default function LoginPage() {
           <input
             className="input"
             type="password"
-            autoComplete="current-password"
+            autoComplete={isSignup ? "new-password" : "current-password"}
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -50,6 +52,16 @@ export default function LoginPage() {
         </label>
         <button className="btn btn-primary" disabled={busy} style={{ padding: "11px 14px" }}>
           {busy ? "Signing in…" : "Sign in"}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            setMode(isSignup ? "login" : "signup");
+            setError(null);
+          }}
+        >
+          {isSignup ? "Have an account? Sign in" : "New here? Create an account"}
         </button>
         <p className="small muted" style={{ textAlign: "center" }}>
           Everything runs on your machine. Your data never leaves it.

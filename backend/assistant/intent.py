@@ -6,7 +6,21 @@ BUDGET_STATUS = "budget_status"
 ACCOUNT_BALANCE = "account_balance"
 SPENDING_SUMMARY = "spending_summary"
 TRANSACTION_SEARCH = "transaction_search"
+ADD_TRANSACTION = "add_transaction"
+UPDATE_TRANSACTION = "update_transaction"
 GENERAL = "general"
+
+# Commands that change data rather than ask about it; checked before the
+# question patterns ("add $500 for rent" mustn't read as savings advice).
+# Questions ("can you rent in personal finance?") never change data.
+_QUESTION = re.compile(r"\?|^\s*(can|could|would|will|how|what|why|when|where|which|who|is|are|do|does|did)", re.IGNORECASE)
+_ADD_COMMAND = re.compile(r"\b(add|log|record|track|enter|create|i paid|i bought)\b", re.IGNORECASE)
+_NOT_A_TRANSACTION = re.compile(r"\b(goals?|budgets?|watchlist|stocks?|shares?|portfolio|etf)\b", re.IGNORECASE)
+_UPDATE_COMMAND = re.compile(r"\b(update|change|edit|set|correct|fix|modify|cancel|stop|end|pause|make)\b", re.IGNORECASE)
+_UPDATE_TARGET = re.compile(
+    r"\b(transactions?|subscriptions?|payments?|bills?|charges?|expenses?|recurring|fixed|variable)\b|\bto\s+\$?\d",
+    re.IGNORECASE,
+)
 
 # Order matters: more specific intents are checked first. Advice questions
 # ("can I afford to invest $500 in AAPL?") need both the user's finances
@@ -51,6 +65,11 @@ def extract_tickers(message: str, known_tickers=frozenset()) -> list[str]:
 
 
 def classify_intent(message: str, tickers=()) -> str:
+    if not _NOT_A_TRANSACTION.search(message) and not _QUESTION.search(message):
+        if _ADD_COMMAND.search(message) and re.search(r"\d", message):
+            return ADD_TRANSACTION
+        if _UPDATE_COMMAND.search(message) and _UPDATE_TARGET.search(message):
+            return UPDATE_TRANSACTION
     for intent, pattern in _PATTERNS:
         if pattern.search(message):
             return intent

@@ -59,4 +59,6 @@ export const INTENT_LABELS: Record<string, string> = {
   account_balance: "Account balances",
   spending_summary: "Spending",
   transaction_search: "Recent transactions",
+  add_transaction: "Adding a transaction",
+  update_transaction: "Updating a transaction",
 };

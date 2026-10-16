@@ -34,7 +34,11 @@ export type Transaction = {
   category: number | null;
   /** how the category was chosen; "" when uncategorized */
   category_source: "" | "manual" | "rule" | "history" | "keyword" | "model";
-  source: "manual" | "csv_import";
+  source: "manual" | "csv_import" | "recurring";
+  /** fixed = same every period (rent); variable = changes (groceries); "" for income */
+  cost_type: "" | "fixed" | "variable";
+  /** id of the recurring payment that produced it, if any */
+  recurring: number | null;
 };
 
 export type Budget = { id: number; category: number; month: string; amount: string };
