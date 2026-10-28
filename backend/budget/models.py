@@ -60,6 +60,15 @@ class Transaction(models.Model):
     class Source(models.TextChoices):
         MANUAL = "manual", "Manual"
         CSV_IMPORT = "csv_import", "CSV Import"
+        RECURRING = "recurring", "Recurring"
+
+    class CostType(models.TextChoices):
+        """Fixed costs are the same every period (rent, subscriptions);
+        variable ones change (groceries, dining)."""
+
+        NONE = "", "Not set"
+        FIXED = "fixed", "Fixed"
+        VARIABLE = "variable", "Variable"
 
     class CategorySource(models.TextChoices):
         """How the category got there; only MANUAL choices teach the
@@ -85,6 +94,10 @@ class Transaction(models.Model):
     # Normalized merchant name ("starbucks") shared by all visits to the same place.
     merchant_key = models.CharField(max_length=100, blank=True, db_index=True)
     source = models.CharField(max_length=20, choices=Source.choices, default=Source.MANUAL)
+    cost_type = models.CharField(max_length=10, choices=CostType.choices, blank=True, default="")
+    recurring = models.ForeignKey(
+        "RecurringTransaction", on_delete=models.SET_NULL, null=True, blank=True, related_name="transactions"
+    )
     import_hash = models.CharField(max_length=64, blank=True, null=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -104,6 +117,36 @@ class Transaction(models.Model):
         if update_fields is not None and "description" in update_fields:
             kwargs["update_fields"] = {*update_fields, "merchant_key"}
         super().save(*args, **kwargs)
+
+
+class RecurringTransaction(models.Model):
+    """A payment that repeats on a schedule; a daily task posts each
+    occurrence as a Transaction once its date arrives."""
+
+    class Frequency(models.TextChoices):
+        WEEKLY = "weekly", "Weekly"
+        BIWEEKLY = "biweekly", "Every two weeks"
+        MONTHLY = "monthly", "Monthly"
+        YEARLY = "yearly", "Yearly"
+
+    account = models.ForeignKey("accounts.Account", on_delete=models.CASCADE, related_name="recurring_transactions")
+    description = models.CharField(max_length=255)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    category = models.ForeignKey(Category, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    cost_type = models.CharField(max_length=10, choices=Transaction.CostType.choices, blank=True, default="")
+    frequency = models.CharField(max_length=10, choices=Frequency.choices, default=Frequency.MONTHLY)
+    start_date = models.DateField()
+    end_date = models.DateField(null=True, blank=True)
+    # Date of the next occurrence not yet posted.
+    next_date = models.DateField()
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["description", "id"]
+
+    def __str__(self):
+        return f"{self.description} {self.amount} {self.frequency}"
 
 
 class Goal(models.Model):

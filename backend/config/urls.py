@@ -2,7 +2,7 @@ from django.contrib import admin
 from django.contrib.staticfiles.urls import staticfiles_urlpatterns
 from django.urls import include, path
 
-from accounts.auth_views import LoginView, LogoutView, SessionView
+from accounts.auth_views import LoginView, LogoutView, SessionView, SignupView
 
 urlpatterns = [
     path("admin/", admin.site.urls),
@@ -10,6 +10,7 @@ urlpatterns = [
     path("api-auth/", include("rest_framework.urls")),
     path("api/auth/session/", SessionView.as_view(), name="auth-session"),
     path("api/auth/login/", LoginView.as_view(), name="auth-login"),
+    path("api/auth/signup/", SignupView.as_view(), name="auth-signup"),
     path("api/auth/logout/", LogoutView.as_view(), name="auth-logout"),
     path("api/", include("assistant.urls")),
     path("api/accounts/", include("accounts.urls")),

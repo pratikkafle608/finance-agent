@@ -34,7 +34,11 @@ export type Transaction = {
   category: number | null;
   /** how the category was chosen; "" when uncategorized */
   category_source: "" | "manual" | "rule" | "history" | "keyword" | "model";
-  source: "manual" | "csv_import";
+  source: "manual" | "csv_import" | "recurring";
+  /** fixed = same every period (rent); variable = changes (groceries); "" for income */
+  cost_type: "" | "fixed" | "variable";
+  /** id of the recurring payment that produced it, if any */
+  recurring: number | null;
 };
 
 export type Budget = { id: number; category: number; month: string; amount: string };
@@ -97,3 +101,27 @@ export type NewsItem = {
 export type HistoryRange = "5d" | "1mo" | "6mo" | "1y";
 
 export type PriceHistory = { ticker: string; range: HistoryRange; points: { t: string; close: number }[] };
+
+/** Rates are fractions (0.12 = 12%); null when there's too little history. */
+export type StockAnalysis = {
+  ticker: string;
+  as_of: string;
+  benchmark: string;
+  risk: {
+    start: string;
+    end: string;
+    total_return: number;
+    annualized_return: number;
+    volatility: number;
+    max_drawdown: number;
+    max_drawdown_peak: string;
+    max_drawdown_trough: string;
+    sharpe: number | null;
+    beta: number | null;
+    correlation: number | null;
+    risk_free_rate: number;
+  };
+  indicators: Record<"close" | "sma50" | "sma200" | "rsi" | "macd" | "macd_signal" | "macd_hist" | "bb_upper" | "bb_middle" | "bb_lower", number | null>;
+  signals: { name: string; reading: string; tone: "good" | "bad" | "warn" | "neutral" }[];
+  series: { t: string; close: number; sma50: number | null; sma200: number | null; bb_upper: number | null; bb_lower: number | null }[];
+};

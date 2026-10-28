@@ -4,6 +4,7 @@ from rest_framework.response import Response
 
 from .models import Symbol, WatchlistItem
 from .serializers import NewsItemSerializer, SymbolSerializer, WatchlistItemSerializer
+from .services.analysis import analyze_ticker
 from .services.ingest import ingest_symbol
 from .services.market_data import HISTORY_RANGES, fetch_history
 from .tasks import enqueue, refresh_symbol, summarize_news_task
@@ -37,6 +38,16 @@ class SymbolViewSet(viewsets.ReadOnlyModelViewSet):
             )
         symbol = self.get_object()
         return Response({"ticker": symbol.ticker, "range": range_key, "points": fetch_history(symbol.ticker, range_key)})
+
+    @action(detail=True, methods=["get"])
+    def analysis(self, request, pk=None):
+        symbol = self.get_object()
+        result = analyze_ticker(symbol.ticker)
+        if result is None:
+            return Response(
+                {"error": "Not enough price history to analyze right now."}, status=status.HTTP_503_SERVICE_UNAVAILABLE
+            )
+        return Response(result)
 
     @action(detail=True, methods=["get"])
     def news(self, request, pk=None):

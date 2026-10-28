@@ -109,6 +109,10 @@ CSRF_TRUSTED_ORIGINS = env.list(
     default=["http://localhost:5173", "http://127.0.0.1:5173"],
 )
 
+# On the public HTTPS site (Tailscale Funnel) cookies should only travel over HTTPS.
+SESSION_COOKIE_SECURE = env.bool("COOKIE_SECURE", default=False)
+CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+
 CORS_ALLOWED_ORIGINS = env.list(
     "CORS_ALLOWED_ORIGINS",
     default=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -133,6 +137,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "market.tasks.refresh_watchlist_symbols",
         "schedule": env.int("MARKET_REFRESH_SECONDS", default=15 * 60),
     },
+    "post-recurring-transactions": {
+        "task": "budget.tasks.post_recurring_transactions",
+        "schedule": 60 * 60,
+    },
     # Catches items left unsummarized when Ollama was busy or down.
     "summarize-pending-news": {
         "task": "market.tasks.summarize_news_task",
@@ -142,7 +150,7 @@ CELERY_BEAT_SCHEDULE = {
 
 # Ollama / assistant
 OLLAMA_HOST = env("OLLAMA_HOST", default="http://ollama:11434")
-OLLAMA_MODEL = env("OLLAMA_MODEL", default="deepseek-r1:1.5b")
+OLLAMA_MODEL = env("OLLAMA_MODEL", default="deepseek-r1:7b")
 OLLAMA_NUM_PARALLEL = env.int("OLLAMA_NUM_PARALLEL", default=1)
 # Ollama's default context window silently cuts off long prompts, so chat
 # requests size it to the prompt, up to this cap.

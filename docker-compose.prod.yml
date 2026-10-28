@@ -1,0 +1,19 @@
+# Hosting on the Ubuntu laptop: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# nginx serves the built frontend and proxies /api to Django; only it is
+# published, on localhost, for Tailscale Funnel to forward to.
+services:
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:${APP_PORT:-8089}:80"
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
+  backend:
+    # Apply migrations on every start so a pulled change with a new model just works.
+    command: sh -c "python manage.py migrate --noinput && gunicorn config.asgi:application -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8000 --timeout 600"

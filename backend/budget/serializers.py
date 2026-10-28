@@ -36,9 +36,11 @@ class TransactionSerializer(serializers.ModelSerializer):
             "category",
             "category_source",
             "source",
+            "cost_type",
+            "recurring",
             "created_at",
         ]
-        read_only_fields = ["id", "category_source", "source", "created_at"]
+        read_only_fields = ["id", "category_source", "source", "recurring", "created_at"]
 
     def validate_account(self, account):
         if account.owner_id != self.context["request"].user.id:

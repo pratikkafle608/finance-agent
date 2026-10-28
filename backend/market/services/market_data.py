@@ -4,6 +4,7 @@ import re
 from datetime import datetime, timezone
 
 import httpx
+import pandas as pd
 import yfinance as yf
 
 logger = logging.getLogger(__name__)
@@ -63,6 +64,22 @@ def fetch_history(ticker: str, range_key: str = "1mo") -> list[dict]:
         {"t": timestamp.isoformat(), "close": round(float(close), 4)}
         for timestamp, close in frame["Close"].dropna().items()
     ]
+
+
+def fetch_daily_closes(ticker: str, period: str = "2y"):
+    """Daily closing prices as a pandas Series indexed by date, oldest
+    first. Empty if Yahoo fails."""
+    try:
+        frame = yf.Ticker(ticker).history(period=period, interval="1d", auto_adjust=True)
+    except Exception:
+        logger.warning("yfinance daily history fetch failed for %s", ticker, exc_info=True)
+        return pd.Series(dtype=float)
+    if frame is None or frame.empty or "Close" not in frame:
+        return pd.Series(dtype=float)
+    closes = frame["Close"].dropna().astype(float)
+    # Exchange-local timestamps -> plain dates, so different tickers line up by day.
+    closes.index = pd.DatetimeIndex(closes.index).tz_localize(None).normalize()
+    return closes
 
 
 def fetch_profile(ticker: str) -> dict | None:

@@ -22,6 +22,17 @@ describe("SseParser", () => {
     ]);
   });
 
+  it("parses the stock analysis and a replaced answer", () => {
+    const stocks = [{ ticker: "AAPL", name: "Apple Inc.", facts: ["Return: up 31.6%."] }];
+    const events = new SseParser().feed(
+      sse("analysis", { stocks }) + sse("replace", { content: "**AAPL**", problems: ["420 isn't in the analysis"] }),
+    );
+    expect(events).toEqual<ChatEvent[]>([
+      { type: "analysis", stocks },
+      { type: "replace", content: "**AAPL**", problems: ["420 isn't in the analysis"] },
+    ]);
+  });
+
   it("buffers events split across chunks, even mid-character", () => {
     const parser = new SseParser();
     const text = sse(null, { token: "Hello wörld" }) + sse("done", {});

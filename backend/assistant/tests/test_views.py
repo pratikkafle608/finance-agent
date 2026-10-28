@@ -8,7 +8,7 @@ from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase
 
 from accounts.models import Account
-from assistant.views import MAX_HISTORY_CHARS, MAX_HISTORY_MESSAGES, build_prompt, clean_history
+from assistant.views import MAX_HISTORY_CHARS, MAX_HISTORY_MESSAGES, build_prompt, clean_history, shared_flags
 
 _RealAsyncClient = httpx.AsyncClient
 
@@ -229,3 +229,82 @@ class ChatHistoryAndThinkingTests(TestCase):
         self.assertEqual(events[0][1]["intent"], "account_balance")
         self.assertIn("- Checking (Checking): 2400.00 USD", captured[0])
         self.assertIn("User: What's my balance?", captured[0])
+
+
+ANALYSES = [
+    {
+        "ticker": "AAPL",
+        "name": "Apple Inc.",
+        "facts": [
+            "Return over the past year (Oct 6, 2025 to Oct 7, 2026): up 31.6%.",
+            "Worst drop: down 13.8% from its peak on Dec 2, 2025 to its low on Jan 20, 2026.",
+            "Sharpe ratio: 1.12, strong return for the risk taken.",
+        ],
+        "flags": {"more_volatile": True, "trend": "up", "cross": "golden", "rsi": "neutral", "macd": "down"},
+    }
+]
+
+
+class StockAnswerTests(TestCase):
+    def setUp(self):
+        self.captured = []
+
+    async def ask(self, *chunks, status=200, analyses=ANALYSES):
+        def handler(request):
+            self.captured.append(json.loads(request.content))
+            return httpx.Response(status, content=ndjson(*chunks) if status == 200 else b'{"error": "boom"}')
+
+        with fake_ollama(handler), mock.patch("assistant.views.stock_analyses", return_value=analyses):
+            response = await self.async_client.post(
+                "/api/chat/", data=json.dumps({"message": "How is $AAPL doing?"}), content_type="application/json"
+            )
+            body = b"".join([chunk async for chunk in response.streaming_content])
+        return parse_sse(body)
+
+    async def test_analysis_is_sent_to_the_client_and_the_model(self):
+        events = await self.ask("AAPL is up 31.6% over the year.")
+        self.assertEqual(events[1], ("analysis", {"stocks": ANALYSES}))
+        prompt = self.captured[0]["prompt"]
+        self.assertIn("- Sharpe ratio: 1.12, strong return for the risk taken.", prompt)
+        self.assertIn("### How to answer\nAnswer using the Stock analysis above", prompt)
+        self.assertTrue(prompt.endswith("### Question\nHow is $AAPL doing?"))
+
+    async def test_faithful_paraphrase_is_kept(self):
+        events = await self.ask("Apple rose about 32% this year, ", "though it once fell 13.8%; Sharpe 1.12.")
+        self.assertNotIn("replace", [event for event, _ in events])
+        self.assertEqual(events[-1], ("done", {}))
+        text = "".join(d["token"] for e, d in events if e == "message")
+        self.assertTrue(text.endswith("it isn't investment advice._"))
+
+    async def test_invented_figure_is_replaced_with_the_exact_analysis(self):
+        with self.assertLogs("assistant.views", "INFO"):
+            events = await self.ask("Apple is up 31.6% and should reach 420 next year.")
+        replace = dict(events)["replace"]
+        self.assertEqual(replace["problems"], ["420 isn't in the analysis"])
+        self.assertIn("**AAPL (Apple Inc.)**\n- Return over the past year", replace["content"])
+        self.assertEqual([event for event, _ in events][-2:], ["replace", "done"])
+
+    async def test_flipped_direction_is_replaced(self):
+        with self.assertLogs("assistant.views", "INFO"):
+            events = await self.ask("Apple gained 13.8% at its peak.")
+        self.assertEqual(dict(events)["replace"]["problems"], ["13.8% has the wrong direction"])
+
+    async def test_contradicted_reading_is_replaced(self):
+        with self.assertLogs("assistant.views", "INFO"):
+            events = await self.ask("Apple is up 31.6% and is less volatile than the market.")
+        self.assertEqual(dict(events)["replace"]["problems"], ['"less volatile" contradicts the analysis'])
+
+    def test_only_verdicts_all_stocks_share_are_checked(self):
+        other = {**ANALYSES[0], "flags": {**ANALYSES[0]["flags"], "rsi": "overbought", "trend": None}}
+        self.assertEqual(shared_flags([ANALYSES[0], other]), {"more_volatile": True, "cross": "golden", "macd": "down"})
+
+    async def test_model_failure_still_answers_from_the_analysis(self):
+        with self.assertLogs("assistant.views", "INFO"):
+            events = await self.ask(status=500)
+        names = [event for event, _ in events]
+        self.assertEqual(names, ["meta", "analysis", "replace", "error", "done"])
+
+    async def test_no_analysis_means_no_check(self):
+        events = await self.ask("Inflation is 3.2% now.", analyses=[])
+        self.assertNotIn("replace", [event for event, _ in events])
+        self.assertNotIn("analysis", [event for event, _ in events])
