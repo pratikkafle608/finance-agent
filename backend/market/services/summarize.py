@@ -41,7 +41,7 @@ class SummarizationUnavailable(Exception):
 
 def summarize_news(title: str, body: str) -> str:
     """One-sentence headline for a news item via the configured Ollama model
-    (deepseek-r1:1.5b by default), with any <think> reasoning (R1-style models) stripped out.
+    (deepseek-r1:7b by default), with any <think> reasoning (R1-style models) stripped out.
     Returns "" if the model produced nothing usable, and raises
     SummarizationUnavailable if Ollama itself failed.
     """

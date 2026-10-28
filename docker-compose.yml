@@ -38,7 +38,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 5g
+          memory: 6g
 
   backend:
     build: ./backend
