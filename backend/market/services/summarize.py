@@ -41,7 +41,7 @@ class SummarizationUnavailable(Exception):
 
 def summarize_news(title: str, body: str) -> str:
     """One-sentence headline for a news item via the configured Ollama model
-    (deepseek-r1:1.5b by default), with its <think> reasoning stripped out.
+    (deepseek-r1:7b by default), with any <think> reasoning (R1-style models) stripped out.
     Returns "" if the model produced nothing usable, and raises
     SummarizationUnavailable if Ollama itself failed.
     """
@@ -55,7 +55,7 @@ def summarize_news(title: str, body: str) -> str:
                 "model": settings.OLLAMA_MODEL,
                 "prompt": prompt,
                 "stream": False,
-                # R1 reasons before answering; leave room for that plus the headline.
+                # Reasoning models (R1) think before answering; leave room for that plus the headline.
                 "options": {"temperature": 0.2, "num_predict": 1024},
             },
             # CPU inference of the reasoning pass takes ~20s, more under load.

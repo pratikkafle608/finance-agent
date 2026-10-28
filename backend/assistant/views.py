@@ -12,7 +12,8 @@ from market.models import Symbol
 
 from .context import build_context, stock_analyses
 from .factcheck import contradicted_directions, contradicted_readings, misattributed_numbers, unsupported_numbers
-from .intent import GENERAL, classify_intent, extract_tickers
+from .intent import ADD_TRANSACTION, GENERAL, UPDATE_TRANSACTION, classify_intent, extract_tickers
+from .transactions import add_transaction, update_transaction
 from .think import ThinkTagFilter
 
 logger = logging.getLogger(__name__)
@@ -157,6 +158,27 @@ async def model_health(request):
     )
 
 
+def _command_response(user, intent: str, message: str):
+    """Runs an add/update-transaction command and streams its reply in the
+    same event format as a model answer, so the client needs no special case."""
+    handler = add_transaction if intent == ADD_TRANSACTION else update_transaction
+
+    async def event_stream():
+        yield f"event: meta\ndata: {json.dumps({'intent': intent, 'tickers': []})}\n\n"
+        try:
+            outcome = await sync_to_async(handler)(user, message)
+            yield f"data: {json.dumps({'token': outcome.reply})}\n\n"
+        except Exception:
+            logger.exception("transaction command failed")
+            yield f"event: error\ndata: {json.dumps({'error': 'could not save that transaction'})}\n\n"
+        yield "event: done\ndata: {}\n\n"
+
+    response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
+    response["Cache-Control"] = "no-cache"
+    response["X-Accel-Buffering"] = "no"
+    return response
+
+
 @csrf_exempt
 @require_POST
 async def chat(request):
@@ -174,6 +196,10 @@ async def chat(request):
     known = await sync_to_async(_known_tickers)()
     tickers = extract_tickers(message, known)
     intent = classify_intent(message, tickers)
+    if intent in (ADD_TRANSACTION, UPDATE_TRANSACTION) and user is not None:
+        return _command_response(user, intent, message)
+    if intent in (ADD_TRANSACTION, UPDATE_TRANSACTION):
+        intent = GENERAL
     if intent == GENERAL:
         # Follow-ups ("what about dining?") inherit the topic of the last
         # question that had one, so they still get grounded context.
@@ -202,6 +228,7 @@ async def chat(request):
             "model": settings.OLLAMA_MODEL,
             "prompt": prompt,
             "stream": True,
+            "think": True,  # reasoning models stream their thinking separately
             "options": {"num_ctx": context_window(prompt)},
         }
         error = None

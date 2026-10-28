@@ -93,3 +93,34 @@ class BudgetApiTests(APITestCase):
     def test_import_csv_rejects_another_users_account(self):
         self.assertEqual(self.upload(self.bob_account.id).status_code, 404)
         self.assertFalse(Transaction.objects.exists())
+
+
+class AddTransactionApiTests(APITestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user("carol")
+        self.account = Account.objects.create(owner=self.user, name="Checking")
+        Category.objects.create(owner=self.user, name="Subscriptions & Entertainment")
+        self.client.force_authenticate(self.user)
+
+    def post(self, **extra):
+        body = {"account": self.account.id, "date": "2026-10-01", "description": "Netflix", "amount": "-15.49", **extra}
+        return self.client.post("/api/budget/transactions/", body, format="json")
+
+    def test_plain_create_is_one_time_and_gets_a_cost_type(self):
+        response = self.post()
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["cost_type"], "fixed")
+        self.assertFalse(Transaction.objects.get().recurring_id)
+
+    def test_frequency_creates_a_recurring_series(self):
+        response = self.post(frequency="weekly", date="2026-10-01")
+        self.assertEqual(response.status_code, 201)
+        self.assertGreater(Transaction.objects.filter(recurring__isnull=False).count(), 1)
+
+    def test_auto_frequency_repeats_a_subscription(self):
+        self.post(frequency="")
+        from budget.models import RecurringTransaction
+        self.assertEqual(RecurringTransaction.objects.get().frequency, "monthly")
+
+    def test_rejects_unknown_frequency(self):
+        self.assertEqual(self.post(frequency="hourly").status_code, 400)

@@ -8,7 +8,7 @@ from rest_framework.views import APIView
 
 from accounts.models import Account
 
-from .models import Budget, Category, CategorizationRule, Goal, Transaction
+from .models import Budget, Category, CategorizationRule, Goal, RecurringTransaction, Transaction
 from .serializers import (
     BudgetSerializer,
     CategorizationRuleSerializer,
@@ -19,6 +19,7 @@ from .serializers import (
 from .services.categorization import Categorizer, apply_to_similar, auto_categorize
 from .services.csv_import import import_transactions_csv
 from .services.insights import monthly_insights
+from .services.recurring import classify_cost, post_due
 
 
 class CategoryViewSet(viewsets.ModelViewSet):
@@ -105,13 +106,53 @@ class TransactionViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(date__lte=date_to)
         return queryset
 
-    def perform_create(self, serializer):
-        if serializer.validated_data.get("category"):
-            serializer.save(category_source=Transaction.CategorySource.MANUAL)
-            return
+    def create(self, request, *args, **kwargs):
+        """A normal create, except that "frequency" can make the entry a
+        recurring payment: "" lets the kind of cost decide (rent and
+        subscriptions repeat monthly, groceries don't), "once" (the default)
+        never repeats, weekly/biweekly/monthly/yearly set the schedule."""
+        frequency = request.data.get("frequency", "once")
+        if frequency not in ("", "once", *RecurringTransaction.Frequency.values):
+            return Response({"frequency": ["Unknown frequency."]}, status=status.HTTP_400_BAD_REQUEST)
+        if frequency == "once":
+            return super().create(request, *args, **kwargs)
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        category = data.get("category") or Categorizer(request.user).suggest(
+            data.get("description", ""), data.get("amount")
+        ).category
+        expense = data["amount"] < 0
+        cost_type, chosen = classify_cost(
+            category.name if category else None, data.get("description", ""), frequency or None, False
+        )
+        if not chosen:
+            # Auto found nothing that repeats: save it as a single payment.
+            return super().create(request, *args, **kwargs)
+        recurring = RecurringTransaction.objects.create(
+            account=data["account"], description=data["description"], amount=data["amount"], category=category,
+            cost_type=data.get("cost_type") or (cost_type if expense else ""), frequency=chosen,
+            start_date=data["date"], next_date=data["date"],
+        )
+        post_due(recurring)
+        first = recurring.transactions.order_by("date", "id").first()
+        if first is None:  # starts in the future: nothing posted yet
+            return Response({"recurring": recurring.id, "next_date": recurring.next_date}, status=status.HTTP_201_CREATED)
+        return Response(self.get_serializer(first).data, status=status.HTTP_201_CREATED)
+
+    def perform_create(self, serializer):
+        data = serializer.validated_data
+        extra = {}
+        if not data.get("cost_type") and data["amount"] < 0:
+            category = data.get("category") or Categorizer(self.request.user).suggest(
+                data.get("description", ""), data.get("amount")
+            ).category
+            extra["cost_type"] = classify_cost(category.name if category else None, data.get("description", ""), None, True)[0]
+        if data.get("category"):
+            serializer.save(category_source=Transaction.CategorySource.MANUAL, **extra)
+            return
         suggestion = Categorizer(self.request.user).suggest(data.get("description", ""), data.get("amount"))
-        serializer.save(category=suggestion.category, category_source=suggestion.source)
+        serializer.save(category=suggestion.category, category_source=suggestion.source, **extra)
 
     def perform_update(self, serializer):
         if "category" not in serializer.validated_data:

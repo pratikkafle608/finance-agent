@@ -297,4 +297,7 @@ def analysis_flags(result: dict) -> dict:
     cross = None
     if ind["sma50"] is not None and ind["sma200"] is not None:
         cross = "golden" if ind["sma50"] >= ind["sma200"] else "death"
-    return {"more_volatile": more_volatile, "trend": trend, "cross": cross, "rsi": rsi, "macd": macd}
+    beta = None
+    if risk["beta"] is not None:
+        beta = "high" if risk["beta"] > 1.05 else "low" if risk["beta"] < 0.95 else "market"
+    return {"more_volatile": more_volatile, "trend": trend, "cross": cross, "rsi": rsi, "macd": macd, "beta": beta}
