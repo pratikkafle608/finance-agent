@@ -37,7 +37,16 @@ export default function LoginPage() {
         {error && <ErrorBanner message={error} />}
         <label className="field">
           Username
-          <input className="input" autoComplete="username" autoFocus required value={username} onChange={(e) => setUsername(e.target.value)} />
+          <input
+            className="input"
+            autoComplete="username"
+            autoFocus
+            required
+            {...(isSignup && { pattern: "[A-Za-z0-9][A-Za-z0-9_.\\-]{2,29}", title: "3-30 letters, numbers, dots, dashes or underscores" })}
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+          />
+          {isSignup && <span className="small muted">3-30 characters: letters, numbers, . _ -</span>}
         </label>
         <label className="field">
           Password
@@ -46,9 +55,12 @@ export default function LoginPage() {
             type="password"
             autoComplete={isSignup ? "new-password" : "current-password"}
             required
+            maxLength={128}
+            {...(isSignup && { minLength: 8 })}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
+          {isSignup && <span className="small muted">8-128 characters</span>}
         </label>
         <button className="btn btn-primary" disabled={busy} style={{ padding: "11px 14px" }}>
           {busy ? "Signing in…" : "Sign in"}
