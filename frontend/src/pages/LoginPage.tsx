@@ -63,7 +63,7 @@ export default function LoginPage() {
           {isSignup && <span className="small muted">8-128 characters</span>}
         </label>
         <button className="btn btn-primary" disabled={busy} style={{ padding: "11px 14px" }}>
-          {busy ? "Signing in…" : "Sign in"}
+          {isSignup ? (busy ? "Creating account…" : "Create account") : busy ? "Signing in…" : "Sign in"}
         </button>
         <button
           type="button"
