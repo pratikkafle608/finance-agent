@@ -1,7 +1,7 @@
 from django.core.management.base import BaseCommand
 
 from market.models import Symbol
-from market.services.ingest import get_or_create_symbol, ingest_symbol, summarize_pending_news
+from market.services.ingest import SummariesDeferred, get_or_create_symbol, ingest_symbol, summarize_pending_news
 
 
 class Command(BaseCommand):
@@ -44,5 +44,9 @@ class Command(BaseCommand):
 
         if not options["no_summarize"]:
             self.stdout.write("Summarizing headlines (about 20s each on CPU)...")
-            summarized = summarize_pending_news(limit=50)
+            try:
+                summarized = summarize_pending_news(limit=50)
+            except SummariesDeferred as deferred:
+                self.stdout.write(self.style.WARNING("A chat is running; the rest are left for the scheduled run."))
+                summarized = deferred.summarized
             self.stdout.write(self.style.SUCCESS(f"Summarized {summarized} headlines."))

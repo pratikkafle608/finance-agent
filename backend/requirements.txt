@@ -8,6 +8,8 @@ uvicorn[standard]==0.30.1
 celery==5.4.0
 django-celery-beat==2.7.0
 redis==5.0.7
+# Tests only: in-memory Redis for the chat/summary coordination
+fakeredis==2.40.0
 httpx==0.27.0
 yfinance==1.7.0
 rapidfuzz==3.14.6

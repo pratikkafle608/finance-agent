@@ -1,6 +1,8 @@
 import logging
 from datetime import datetime, timezone
 
+from assistant.busy import chat_active
+
 from ..models import NewsItem, Symbol
 from .market_data import fetch_article_text, fetch_news, fetch_profile, fetch_quote, normalize_news_item
 from .summarize import SummarizationUnavailable, summarize_news
@@ -8,6 +10,14 @@ from .summarize import SummarizationUnavailable, summarize_news
 logger = logging.getLogger(__name__)
 
 MAX_SUMMARY_ATTEMPTS = 3
+
+
+class SummariesDeferred(Exception):
+    """A chat is running; the remaining items wait until it's done."""
+
+    def __init__(self, summarized: int):
+        super().__init__(f"deferred after {summarized} summaries")
+        self.summarized = summarized
 
 _ASSET_TYPES = {
     "EQUITY": Symbol.AssetType.STOCK,
@@ -104,6 +114,10 @@ def summarize_pending_news(limit: int = 10) -> int:
     )[:limit]
     summarized = 0
     for item in pending:
+        if chat_active():
+            # Ollama runs one request at a time; a summary now would make
+            # the chatting user wait for it.
+            raise SummariesDeferred(summarized)
         try:
             summarized += summarize_news_item(item)
         except SummarizationUnavailable:

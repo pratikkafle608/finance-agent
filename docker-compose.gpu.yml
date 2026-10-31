@@ -1,0 +1,14 @@
+# Gives Ollama the host's NVIDIA GPU. Needs the NVIDIA driver and the NVIDIA
+# Container Toolkit on the host. Add it to the usual files, e.g.
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.gpu.yml up -d
+# Ollama puts as many layers on the GPU as its memory holds and runs the rest
+# on the CPU; `docker compose exec ollama ollama ps` shows the split.
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

@@ -8,6 +8,7 @@ from market.models import NewsItem, Symbol
 from market.services import ingest
 from market.services.ingest import (
     MAX_SUMMARY_ATTEMPTS,
+    SummariesDeferred,
     get_or_create_symbol,
     ingest_symbol,
     refresh_quote,
@@ -102,6 +103,9 @@ class SummarizeTests(TestCase):
             published_at=datetime(2026, 9, 2, tzinfo=timezone.utc),
         )
         NewsItem.objects.create(symbol=symbol, title="Done", url="https://example.com/done", summary="Already summarized.")
+        chat_active = mock.patch.object(ingest, "chat_active", return_value=False)
+        self.chat_active = chat_active.start()
+        self.addCleanup(chat_active.stop)
 
     @mock.patch.object(ingest, "summarize_news", return_value="One-line header.")
     @mock.patch.object(ingest, "fetch_article_text", return_value="Full article body")
@@ -145,3 +149,16 @@ class SummarizeTests(TestCase):
         self.assertEqual(summarize_pending_news(limit=1), 1)
         summarize_news.assert_called_once_with("Newer", "")
         self.assertEqual(NewsItem.objects.filter(summary="").get(), self.older)
+
+    @mock.patch.object(ingest, "summarize_news", return_value="Header.")
+    @mock.patch.object(ingest, "fetch_article_text", return_value="")
+    def test_defers_remaining_items_once_a_chat_starts(self, _, summarize_news):
+        # A chat starts after the first summary.
+        self.chat_active.side_effect = [False, True]
+        with self.assertRaises(SummariesDeferred) as deferred:
+            summarize_pending_news()
+        self.assertEqual(deferred.exception.summarized, 1)
+        summarize_news.assert_called_once_with("Newer", "")
+        # The deferred item keeps all its attempts.
+        self.older.refresh_from_db()
+        self.assertEqual((self.older.summary, self.older.summary_attempts), ("", 0))

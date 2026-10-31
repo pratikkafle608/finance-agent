@@ -10,9 +10,11 @@ from django.views.decorators.http import require_GET, require_POST
 
 from market.models import Symbol
 
+from .busy import chat_in_progress
 from .context import build_context, stock_analyses
 from .factcheck import contradicted_directions, contradicted_readings, misattributed_numbers, unsupported_numbers
 from .intent import ADD_TRANSACTION, GENERAL, UPDATE_TRANSACTION, classify_intent, extract_tickers
+from .ollama import model_fields
 from .transactions import add_transaction, update_transaction
 from .think import ThinkTagFilter
 
@@ -118,15 +120,11 @@ _CHARS_PER_TOKEN = 3
 _RESPONSE_TOKENS = 3072
 
 
-def context_window(prompt: str) -> int:
-    """The smallest power-of-two window (min 4096) that holds the prompt and
-    the reply. Without it Ollama drops the start of a long prompt silently,
-    which is where the instructions and the user's data are."""
-    needed = len(prompt) // _CHARS_PER_TOKEN + _RESPONSE_TOKENS
-    window = 4096
-    while window < needed and window < settings.OLLAMA_NUM_CTX_MAX:
-        window *= 2
-    return min(window, settings.OLLAMA_NUM_CTX_MAX)
+def fits_context(prompt: str) -> bool:
+    """Whether the prompt and a reply fit OLLAMA_NUM_CTX. Ollama silently
+    drops the start of a prompt that doesn't, which is where the
+    instructions and the user's data are."""
+    return len(prompt) // _CHARS_PER_TOKEN + _RESPONSE_TOKENS <= settings.OLLAMA_NUM_CTX
 
 
 def _known_tickers() -> frozenset:
@@ -228,19 +226,17 @@ async def chat(request):
 
         think_filter = ThinkTagFilter()
         url = f"{settings.OLLAMA_HOST}/api/generate"
-        body = {
-            "model": settings.OLLAMA_MODEL,
-            "prompt": prompt,
-            "stream": True,
-            "options": {"num_ctx": context_window(prompt)},
-        }
+        body = {"prompt": prompt, "stream": True, **model_fields()}
         if settings.OLLAMA_MODEL not in _NO_THINKING:
             body["think"] = True  # reasoning models stream their thinking separately
+        if not fits_context(prompt):
+            logger.warning("chat prompt (%d chars) may not fit OLLAMA_NUM_CTX=%d", len(prompt), settings.OLLAMA_NUM_CTX)
         error = None
         answer = []
 
         try:
-            async with httpx.AsyncClient(timeout=None) as client:
+            # Marked as running so news summaries wait until the reply is done.
+            async with chat_in_progress(), httpx.AsyncClient(timeout=None) as client:
                 while True:
                     async with client.stream("POST", url, json=body) as response:
                         if response.status_code != 200:
