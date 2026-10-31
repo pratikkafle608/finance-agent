@@ -47,6 +47,12 @@ class TaskTests(TestCase):
         with self.assertLogs("market.tasks", "WARNING"):
             self.assertFalse(tasks.enqueue(tasks.summarize_news_task))
 
+    @mock.patch.object(tasks.summarize_news_task, "apply_async")
+    @mock.patch.object(tasks, "summarize_pending_news", side_effect=tasks.SummariesDeferred(2))
+    def test_summaries_deferred_by_a_chat_are_requeued(self, _, apply_async):
+        self.assertEqual(tasks.summarize_news_task(limit=5), 2)
+        apply_async.assert_called_once_with(kwargs={"limit": 5}, countdown=tasks.CHAT_DEFER_SECONDS)
+
     @mock.patch.object(tasks.summarize_news_task, "delay")
     @mock.patch.object(tasks, "ingest_symbol", return_value={"quote": {}, "news_created": 3})
     def test_refresh_symbol_queues_summarization(self, _, delay):

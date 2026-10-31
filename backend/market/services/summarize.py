@@ -3,6 +3,7 @@ import re
 import httpx
 from django.conf import settings
 
+from assistant.ollama import model_fields
 from assistant.think import ThinkTagFilter
 
 
@@ -52,11 +53,10 @@ def summarize_news(title: str, body: str) -> str:
         response = httpx.post(
             url,
             json={
-                "model": settings.OLLAMA_MODEL,
                 "prompt": prompt,
                 "stream": False,
                 # Reasoning models (R1) think before answering; leave room for that plus the headline.
-                "options": {"temperature": 0.2, "num_predict": 1024},
+                **model_fields(temperature=0.2, num_predict=1024),
             },
             # CPU inference of the reasoning pass takes ~20s, more under load.
             timeout=300.0,

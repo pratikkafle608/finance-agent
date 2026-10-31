@@ -1,0 +1,28 @@
+from unittest import mock
+
+import httpx
+from django.test import SimpleTestCase, override_settings
+
+from assistant.ollama import model_fields, warm_up
+
+
+@override_settings(OLLAMA_HOST="http://ollama:11434", OLLAMA_MODEL="phi3.5", OLLAMA_NUM_CTX=8192, OLLAMA_KEEP_ALIVE=-1)
+class OllamaTests(SimpleTestCase):
+    def test_model_fields_share_context_size_and_keep_alive(self):
+        self.assertEqual(
+            model_fields(temperature=0.2),
+            {"model": "phi3.5", "keep_alive": -1, "options": {"num_ctx": 8192, "temperature": 0.2}},
+        )
+
+    @mock.patch("assistant.ollama.httpx.post")
+    def test_warm_up_loads_the_model_without_a_prompt(self, post):
+        post.return_value = httpx.Response(200, json={"done": True}, request=httpx.Request("POST", "http://x"))
+        self.assertTrue(warm_up())
+        url, = post.call_args.args
+        self.assertEqual(url, "http://ollama:11434/api/generate")
+        self.assertEqual(post.call_args.kwargs["json"], model_fields())
+
+    @mock.patch("assistant.ollama.httpx.post", side_effect=httpx.ConnectError("refused"))
+    def test_warm_up_failure_is_logged_not_raised(self, _):
+        with self.assertLogs("assistant.ollama", "WARNING"):
+            self.assertFalse(warm_up())

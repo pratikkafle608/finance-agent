@@ -3,9 +3,12 @@ import logging
 from celery import shared_task
 
 from .models import Symbol
-from .services.ingest import ingest_symbol, summarize_pending_news
+from .services.ingest import SummariesDeferred, ingest_symbol, summarize_pending_news
 
 logger = logging.getLogger(__name__)
+
+# How long summaries wait before checking again whether the chat is done.
+CHAT_DEFER_SECONDS = 30
 
 
 def enqueue(task, *args) -> bool:
@@ -50,4 +53,9 @@ def refresh_watchlist_symbols() -> int:
 
 @shared_task
 def summarize_news_task(limit: int = 10) -> int:
-    return summarize_pending_news(limit=limit)
+    try:
+        return summarize_pending_news(limit=limit)
+    except SummariesDeferred as deferred:
+        # Try again shortly rather than waiting for the 10-minute schedule.
+        summarize_news_task.apply_async(kwargs={"limit": limit}, countdown=CHAT_DEFER_SECONDS)
+        return deferred.summarized

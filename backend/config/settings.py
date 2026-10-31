@@ -146,15 +146,22 @@ CELERY_BEAT_SCHEDULE = {
         "task": "market.tasks.summarize_news_task",
         "schedule": 10 * 60,
     },
+    # Reloads the model if Ollama restarted; a no-op while it's loaded.
+    "keep-model-loaded": {
+        "task": "assistant.tasks.warm_model",
+        "schedule": 5 * 60,
+    },
 }
 
 # Ollama / assistant
 OLLAMA_HOST = env("OLLAMA_HOST", default="http://ollama:11434")
 OLLAMA_MODEL = env("OLLAMA_MODEL", default="phi3.5")
 OLLAMA_NUM_PARALLEL = env.int("OLLAMA_NUM_PARALLEL", default=1)
-# Ollama's default context window silently cuts off long prompts, so chat
-# requests size it to the prompt, up to this cap.
-OLLAMA_NUM_CTX_MAX = env.int("OLLAMA_NUM_CTX_MAX", default=16384)
+# One context window for every request: Ollama reloads the model when it
+# changes. 8192 tokens fits a full 300-row transaction context plus a reply.
+OLLAMA_NUM_CTX = env.int("OLLAMA_NUM_CTX", default=8192)
+# Seconds Ollama keeps the model loaded after a request; negative = forever.
+OLLAMA_KEEP_ALIVE = env.int("OLLAMA_KEEP_ALIVE", default=-1)
 # Users with at most this many transactions get every row in the assistant's
 # context; above it, only the rows a question is about (plus totals).
 ASSISTANT_FULL_DATA_ROWS = env.int("ASSISTANT_FULL_DATA_ROWS", default=300)

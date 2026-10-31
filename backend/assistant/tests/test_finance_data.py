@@ -6,7 +6,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 
 from accounts.models import Account
 from assistant.finance_data import build_finance_context, load_transactions, parse_period, parse_question, recurring_charges
-from assistant.views import context_window
+from assistant.views import fits_context
 from budget.models import Category, Transaction
 
 TODAY = date(2026, 9, 30)
@@ -128,9 +128,10 @@ class FinanceDataTests(TestCase):
         self.assertNotIn("SECRET", self.context("anything"))
 
 
-class ContextWindowTests(SimpleTestCase):
-    @override_settings(OLLAMA_NUM_CTX_MAX=16384)
-    def test_grows_with_the_prompt_up_to_the_cap(self):
-        self.assertEqual(context_window("x" * 100), 4096)
-        self.assertEqual(context_window("x" * 9000), 8192)
-        self.assertEqual(context_window("x" * 10**6), 16384)
+class FitsContextTests(SimpleTestCase):
+    @override_settings(OLLAMA_NUM_CTX=8192)
+    def test_prompt_plus_reply_must_fit_the_window(self):
+        # A full 300-row transaction context is about 11k characters.
+        self.assertTrue(fits_context("x" * 11000))
+        self.assertTrue(fits_context("x" * 15000))
+        self.assertFalse(fits_context("x" * 16000))

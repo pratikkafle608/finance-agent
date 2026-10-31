@@ -1,16 +1,29 @@
 import json
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from decimal import Decimal
 from unittest import mock
 
 import httpx
 from django.contrib.auth import get_user_model
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from accounts.models import Account
+from assistant.busy import chat_active
 from assistant.views import MAX_HISTORY_CHARS, MAX_HISTORY_MESSAGES, build_prompt, clean_history, shared_flags
 
+from .fake_redis import fake_redis
+
 _RealAsyncClient = httpx.AsyncClient
+_module_patches = ExitStack()
+
+
+def setUpModule():
+    # Every chat marks itself running in Redis; keep that in memory.
+    _module_patches.enter_context(fake_redis())
+
+
+def tearDownModule():
+    _module_patches.close()
 
 
 @contextmanager
@@ -70,6 +83,24 @@ class ChatViewTests(TestCase):
             await self.chat({"message": "what is inflation"})
         self.assertEqual(self.captured[0]["prompt"], "what is inflation")
         self.assertTrue(self.captured[0]["stream"])
+
+    @override_settings(OLLAMA_NUM_CTX=8192, OLLAMA_KEEP_ALIVE=-1)
+    async def test_sends_the_shared_context_size_and_keep_alive(self):
+        with fake_ollama(self.handler):
+            await self.chat({"message": "what is inflation"})
+        self.assertEqual(self.captured[0]["options"], {"num_ctx": 8192})
+        self.assertEqual(self.captured[0]["keep_alive"], -1)
+
+    async def test_chat_is_marked_running_while_the_model_replies(self):
+        seen = []
+
+        def handler(request):
+            seen.append(chat_active())
+            return httpx.Response(200, content=ndjson("Hi"))
+
+        await self.stream_with(handler)
+        self.assertEqual(seen, [True])
+        self.assertFalse(chat_active())
 
     async def test_signed_in_user_gets_grounded_prompt(self):
         user = await get_user_model().objects.acreate(username="alice")
