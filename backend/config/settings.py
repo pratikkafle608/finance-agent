@@ -150,7 +150,7 @@ CELERY_BEAT_SCHEDULE = {
 
 # Ollama / assistant
 OLLAMA_HOST = env("OLLAMA_HOST", default="http://ollama:11434")
-OLLAMA_MODEL = env("OLLAMA_MODEL", default="deepseek-r1:7b")
+OLLAMA_MODEL = env("OLLAMA_MODEL", default="phi3.5")
 OLLAMA_NUM_PARALLEL = env.int("OLLAMA_NUM_PARALLEL", default=1)
 # Ollama's default context window silently cuts off long prompts, so chat
 # requests size it to the prompt, up to this cap.
