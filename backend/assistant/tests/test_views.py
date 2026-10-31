@@ -107,6 +107,34 @@ class ChatViewTests(TestCase):
         self.assertEqual([event for event, _ in events], ["meta", "error", "done"])
         self.assertEqual(events[1][1]["error"], "model server returned 404: model 'deepseek-r1:1.5b' not found")
 
+    async def test_model_without_thinking_is_retried_without_think(self):
+        def handler(request):
+            body = json.loads(request.content)
+            self.captured.append(body)
+            if body.get("think"):
+                return httpx.Response(400, json={"error": '"phi3.5" does not support thinking'})
+            return httpx.Response(200, content=ndjson("Hi ", "there!"))
+
+        with mock.patch("assistant.views._NO_THINKING", set()):
+            events = await self.stream_with(handler)
+            self.assertEqual("".join(d["token"] for e, d in events if e == "message"), "Hi there!")
+            self.assertNotIn("error", [event for event, _ in events])
+            self.assertEqual([body.get("think") for body in self.captured], [True, None])
+
+            # The model is remembered, so the next chat skips the failing attempt.
+            await self.stream_with(handler)
+            self.assertEqual([body.get("think") for body in self.captured], [True, None, None])
+
+    async def test_other_400_is_not_retried(self):
+        def handler(request):
+            self.captured.append(json.loads(request.content))
+            return httpx.Response(400, json={"error": "invalid options"})
+
+        with mock.patch("assistant.views._NO_THINKING", set()):
+            events = await self.stream_with(handler)
+        self.assertEqual(len(self.captured), 1)
+        self.assertEqual(events[1][1]["error"], "model server returned 400: invalid options")
+
     async def test_unreachable_ollama(self):
         def handler(request):
             raise httpx.ConnectError("refused")

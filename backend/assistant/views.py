@@ -52,6 +52,10 @@ STOCK_DISCLAIMER = "\n\n_This describes past prices; it isn't investment advice.
 MAX_HISTORY_MESSAGES = 6
 MAX_HISTORY_CHARS = 600
 
+# Models that rejected "think" (phi3.5 and other non-reasoning models), so
+# later requests don't have to fail once first.
+_NO_THINKING: set[str] = set()
+
 
 def clean_history(raw) -> list[dict]:
     """The last few well-formed {role, content} turns the client sent,
@@ -228,36 +232,43 @@ async def chat(request):
             "model": settings.OLLAMA_MODEL,
             "prompt": prompt,
             "stream": True,
-            "think": True,  # reasoning models stream their thinking separately
             "options": {"num_ctx": context_window(prompt)},
         }
+        if settings.OLLAMA_MODEL not in _NO_THINKING:
+            body["think"] = True  # reasoning models stream their thinking separately
         error = None
         answer = []
 
         try:
             async with httpx.AsyncClient(timeout=None) as client:
-                async with client.stream("POST", url, json=body) as response:
-                    if response.status_code != 200:
-                        raw = (await response.aread()).decode(errors="replace")
-                        error = f"model server returned {response.status_code}: {_ollama_error(raw)}"
-                    else:
-                        async for line in response.aiter_lines():
-                            if not line:
+                while True:
+                    async with client.stream("POST", url, json=body) as response:
+                        if response.status_code != 200:
+                            raw = (await response.aread()).decode(errors="replace")
+                            reason = _ollama_error(raw)
+                            if body.pop("think", False) and "does not support thinking" in reason:
+                                _NO_THINKING.add(settings.OLLAMA_MODEL)
                                 continue
-                            data = json.loads(line)
-                            if "error" in data:
-                                error = str(data["error"])
-                                break
-                            if data.get("thinking"):
-                                # R1's reasoning, streamed separately by Ollama;
-                                # the UI shows it in a collapsible panel.
-                                yield f"event: thinking\ndata: {json.dumps({'token': data['thinking']})}\n\n"
-                            visible = think_filter.feed(data.get("response", ""))
-                            if visible:
-                                answer.append(visible)
-                                yield f"data: {json.dumps({'token': visible})}\n\n"
-                            if data.get("done"):
-                                break
+                            error = f"model server returned {response.status_code}: {reason}"
+                        else:
+                            async for line in response.aiter_lines():
+                                if not line:
+                                    continue
+                                data = json.loads(line)
+                                if "error" in data:
+                                    error = str(data["error"])
+                                    break
+                                if data.get("thinking"):
+                                    # R1's reasoning, streamed separately by Ollama;
+                                    # the UI shows it in a collapsible panel.
+                                    yield f"event: thinking\ndata: {json.dumps({'token': data['thinking']})}\n\n"
+                                visible = think_filter.feed(data.get("response", ""))
+                                if visible:
+                                    answer.append(visible)
+                                    yield f"data: {json.dumps({'token': visible})}\n\n"
+                                if data.get("done"):
+                                    break
+                    break
         except (httpx.HTTPError, json.JSONDecodeError) as exc:
             logger.warning("chat stream from Ollama failed", exc_info=True)
             error = f"model server unavailable ({type(exc).__name__})"
