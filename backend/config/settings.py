@@ -163,8 +163,12 @@ OLLAMA_NUM_CTX = env.int("OLLAMA_NUM_CTX", default=8192)
 # Seconds Ollama keeps the model loaded after a request; negative = forever.
 OLLAMA_KEEP_ALIVE = env.int("OLLAMA_KEEP_ALIVE", default=-1)
 # Users with at most this many transactions get every row in the assistant's
-# context; above it, only the rows a question is about (plus totals).
-ASSISTANT_FULL_DATA_ROWS = env.int("ASSISTANT_FULL_DATA_ROWS", default=300)
+# context; above it, only the rows a question is about (plus totals). On CPU
+# each row costs about a second of prompt processing, so keep this small.
+ASSISTANT_FULL_DATA_ROWS = env.int("ASSISTANT_FULL_DATA_ROWS", default=40)
+# Hard cap on a chat reply's length; on CPU each token takes about half a
+# second. Reasoning models (R1) spend these on thinking too: raise it for them.
+ASSISTANT_MAX_REPLY_TOKENS = env.int("ASSISTANT_MAX_REPLY_TOKENS", default=300)
 
 # Market data
 FINNHUB_API_KEY = env("FINNHUB_API_KEY", default="")

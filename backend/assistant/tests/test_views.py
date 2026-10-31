@@ -9,7 +9,14 @@ from django.test import SimpleTestCase, TestCase, override_settings
 
 from accounts.models import Account
 from assistant.busy import chat_active
-from assistant.views import MAX_HISTORY_CHARS, MAX_HISTORY_MESSAGES, build_prompt, clean_history, shared_flags
+from assistant.views import (
+    MAX_HISTORY_CHARS,
+    MAX_HISTORY_MESSAGES,
+    REPLY_STYLE,
+    build_prompt,
+    clean_history,
+    shared_flags,
+)
 
 from .fake_redis import fake_redis
 
@@ -84,12 +91,25 @@ class ChatViewTests(TestCase):
         self.assertEqual(self.captured[0]["prompt"], "what is inflation")
         self.assertTrue(self.captured[0]["stream"])
 
-    @override_settings(OLLAMA_NUM_CTX=8192, OLLAMA_KEEP_ALIVE=-1)
-    async def test_sends_the_shared_context_size_and_keep_alive(self):
+    @override_settings(OLLAMA_NUM_CTX=8192, OLLAMA_KEEP_ALIVE=-1, ASSISTANT_MAX_REPLY_TOKENS=300)
+    async def test_sends_the_shared_settings_reply_cap_and_style(self):
         with fake_ollama(self.handler):
             await self.chat({"message": "what is inflation"})
-        self.assertEqual(self.captured[0]["options"], {"num_ctx": 8192})
+        self.assertEqual(self.captured[0]["options"], {"num_ctx": 8192, "num_predict": 300})
         self.assertEqual(self.captured[0]["keep_alive"], -1)
+        self.assertEqual(self.captured[0]["system"], REPLY_STYLE)
+
+    async def test_reply_cut_off_at_the_cap_ends_with_an_ellipsis(self):
+        def handler(request):
+            lines = [
+                json.dumps({"response": "Spend less on", "done": False}),
+                json.dumps({"response": "", "done": True, "done_reason": "length"}),
+            ]
+            return httpx.Response(200, content="\n".join(lines).encode())
+
+        events = await self.stream_with(handler)
+        self.assertEqual("".join(d["token"] for e, d in events if e == "message"), "Spend less on…")
+        self.assertEqual(events[-1], ("done", {}))
 
     async def test_chat_is_marked_running_while_the_model_replies(self):
         seen = []

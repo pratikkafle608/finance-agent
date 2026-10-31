@@ -47,6 +47,13 @@ STOCK_INSTRUCTIONS = (
     "confuse beta with volatility. Do not calculate new numbers, give price targets or "
     "predict future prices."
 )
+# Sent as Ollama's system message, so it applies to every chat without
+# changing the prompt. Replies are capped at ASSISTANT_MAX_REPLY_TOKENS too;
+# this keeps the model from being cut off mid-thought.
+REPLY_STYLE = (
+    "You are a concise personal finance assistant. Keep every answer short: at most "
+    "about 120 words, a few sentences or up to five brief bullet points."
+)
 # Added by the server, not left to the model, so every stock answer carries it.
 STOCK_DISCLAIMER = "\n\n_This describes past prices; it isn't investment advice._"
 
@@ -117,14 +124,13 @@ def check_answer(answer: str, prompt: str, context: str, analyses: list[dict]) -
 # Rough prompt size in tokens (numbers and tables run ~3 characters per
 # token), plus room for R1's reasoning and the answer.
 _CHARS_PER_TOKEN = 3
-_RESPONSE_TOKENS = 3072
 
 
 def fits_context(prompt: str) -> bool:
     """Whether the prompt and a reply fit OLLAMA_NUM_CTX. Ollama silently
     drops the start of a prompt that doesn't, which is where the
     instructions and the user's data are."""
-    return len(prompt) // _CHARS_PER_TOKEN + _RESPONSE_TOKENS <= settings.OLLAMA_NUM_CTX
+    return len(prompt) // _CHARS_PER_TOKEN + settings.ASSISTANT_MAX_REPLY_TOKENS <= settings.OLLAMA_NUM_CTX
 
 
 def _known_tickers() -> frozenset:
@@ -226,12 +232,18 @@ async def chat(request):
 
         think_filter = ThinkTagFilter()
         url = f"{settings.OLLAMA_HOST}/api/generate"
-        body = {"prompt": prompt, "stream": True, **model_fields()}
+        body = {
+            "prompt": prompt,
+            "system": REPLY_STYLE,
+            "stream": True,
+            **model_fields(num_predict=settings.ASSISTANT_MAX_REPLY_TOKENS),
+        }
         if settings.OLLAMA_MODEL not in _NO_THINKING:
             body["think"] = True  # reasoning models stream their thinking separately
         if not fits_context(prompt):
             logger.warning("chat prompt (%d chars) may not fit OLLAMA_NUM_CTX=%d", len(prompt), settings.OLLAMA_NUM_CTX)
         error = None
+        cut_off = False
         answer = []
 
         try:
@@ -263,6 +275,8 @@ async def chat(request):
                                     answer.append(visible)
                                     yield f"data: {json.dumps({'token': visible})}\n\n"
                                 if data.get("done"):
+                                    # Hit ASSISTANT_MAX_REPLY_TOKENS.
+                                    cut_off = data.get("done_reason") == "length"
                                     break
                     break
         except (httpx.HTTPError, json.JSONDecodeError) as exc:
@@ -272,7 +286,7 @@ async def chat(request):
         # Always end the stream the same way: any text still held back, then
         # the error (if the model failed partway), then done, so clients can
         # stop waiting.
-        tail = think_filter.flush()
+        tail = think_filter.flush() + ("…" if cut_off else "")
         if tail:
             answer.append(tail)
             yield f"data: {json.dumps({'token': tail})}\n\n"
