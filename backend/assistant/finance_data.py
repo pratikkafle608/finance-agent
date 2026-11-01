@@ -23,8 +23,9 @@ from budget.services.categorization import catalog_match
 from budget.services.category_catalog import CATALOG
 from budget.services.merchant import normalize_text
 
-MAX_MATCHING_ROWS = 80
-RECENT_ROWS = 25
+# Rows cost prompt-processing time; the totals above them carry the figures.
+MAX_MATCHING_ROWS = 15
+RECENT_ROWS = 15
 TRANSFER_CATEGORIES = {"transfers", "transfer"}
 TOP_MERCHANTS = 10
 LARGEST_EXPENSES = 5

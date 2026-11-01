@@ -105,7 +105,7 @@ class FinanceDataTests(TestCase):
         self.assertNotIn("All 13 transactions", text)
         self.assertIn("2026-08-05 | NETFLIX.COM", text)
         self.assertNotIn("| CHIPOTLE 1234 | -14.00", text)
-        self.assertIn("Most recent 25 transactions:", self.context("how am I doing?"))
+        self.assertIn("Most recent 15 transactions:", self.context("how am I doing?"))
 
     def test_uncategorized_rows_get_a_marked_guess_and_transfers_are_not_spending(self):
         Transaction.objects.create(
@@ -129,9 +129,8 @@ class FinanceDataTests(TestCase):
 
 
 class FitsContextTests(SimpleTestCase):
-    @override_settings(OLLAMA_NUM_CTX=8192)
+    @override_settings(OLLAMA_NUM_CTX=8192, ASSISTANT_MAX_REPLY_TOKENS=300)
     def test_prompt_plus_reply_must_fit_the_window(self):
-        # A full 300-row transaction context is about 11k characters.
-        self.assertTrue(fits_context("x" * 11000))
-        self.assertTrue(fits_context("x" * 15000))
-        self.assertFalse(fits_context("x" * 16000))
+        # (8192 - 300) tokens at about 3 characters each.
+        self.assertTrue(fits_context("x" * 23000))
+        self.assertFalse(fits_context("x" * 24000))
