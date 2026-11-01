@@ -126,11 +126,17 @@ def check_answer(answer: str, prompt: str, context: str, analyses: list[dict]) -
 _CHARS_PER_TOKEN = 3
 
 
-def fits_context(prompt: str) -> bool:
+def reply_budget(thinking: bool) -> int:
+    """Tokens the model may generate: the reply, plus R1's reasoning, which
+    Ollama counts against the same num_predict."""
+    return settings.ASSISTANT_MAX_REPLY_TOKENS + (settings.ASSISTANT_MAX_THINKING_TOKENS if thinking else 0)
+
+
+def fits_context(prompt: str, thinking: bool = False) -> bool:
     """Whether the prompt and a reply fit OLLAMA_NUM_CTX. Ollama silently
     drops the start of a prompt that doesn't, which is where the
     instructions and the user's data are."""
-    return len(prompt) // _CHARS_PER_TOKEN + settings.ASSISTANT_MAX_REPLY_TOKENS <= settings.OLLAMA_NUM_CTX
+    return len(prompt) // _CHARS_PER_TOKEN + reply_budget(thinking) <= settings.OLLAMA_NUM_CTX
 
 
 def _known_tickers() -> frozenset:
@@ -232,15 +238,16 @@ async def chat(request):
 
         think_filter = ThinkTagFilter()
         url = f"{settings.OLLAMA_HOST}/api/generate"
+        thinking = settings.OLLAMA_MODEL not in _NO_THINKING
         body = {
             "prompt": prompt,
             "system": REPLY_STYLE,
             "stream": True,
-            **model_fields(num_predict=settings.ASSISTANT_MAX_REPLY_TOKENS),
+            **model_fields(num_predict=reply_budget(thinking)),
         }
-        if settings.OLLAMA_MODEL not in _NO_THINKING:
+        if thinking:
             body["think"] = True  # reasoning models stream their thinking separately
-        if not fits_context(prompt):
+        if not fits_context(prompt, thinking):
             logger.warning("chat prompt (%d chars) may not fit OLLAMA_NUM_CTX=%d", len(prompt), settings.OLLAMA_NUM_CTX)
         error = None
         cut_off = False
@@ -256,6 +263,7 @@ async def chat(request):
                             reason = _ollama_error(raw)
                             if body.pop("think", False) and "does not support thinking" in reason:
                                 _NO_THINKING.add(settings.OLLAMA_MODEL)
+                                body["options"]["num_predict"] = reply_budget(thinking=False)
                                 continue
                             error = f"model server returned {response.status_code}: {reason}"
                         else:
@@ -275,7 +283,7 @@ async def chat(request):
                                     answer.append(visible)
                                     yield f"data: {json.dumps({'token': visible})}\n\n"
                                 if data.get("done"):
-                                    # Hit ASSISTANT_MAX_REPLY_TOKENS.
+                                    # Hit the reply (and thinking) budget.
                                     cut_off = data.get("done_reason") == "length"
                                     break
                     break

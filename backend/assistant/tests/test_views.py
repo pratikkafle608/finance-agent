@@ -91,11 +91,14 @@ class ChatViewTests(TestCase):
         self.assertEqual(self.captured[0]["prompt"], "what is inflation")
         self.assertTrue(self.captured[0]["stream"])
 
-    @override_settings(OLLAMA_NUM_CTX=8192, OLLAMA_KEEP_ALIVE=-1, ASSISTANT_MAX_REPLY_TOKENS=300)
+    @override_settings(
+        OLLAMA_NUM_CTX=8192, OLLAMA_KEEP_ALIVE=-1, ASSISTANT_MAX_REPLY_TOKENS=300, ASSISTANT_MAX_THINKING_TOKENS=1024
+    )
     async def test_sends_the_shared_settings_reply_cap_and_style(self):
         with fake_ollama(self.handler):
             await self.chat({"message": "what is inflation"})
-        self.assertEqual(self.captured[0]["options"], {"num_ctx": 8192, "num_predict": 300})
+        # Room to think, since Ollama counts R1's reasoning against num_predict.
+        self.assertEqual(self.captured[0]["options"], {"num_ctx": 8192, "num_predict": 1324})
         self.assertEqual(self.captured[0]["keep_alive"], -1)
         self.assertEqual(self.captured[0]["system"], REPLY_STYLE)
 
@@ -158,6 +161,7 @@ class ChatViewTests(TestCase):
         self.assertEqual([event for event, _ in events], ["meta", "error", "done"])
         self.assertEqual(events[1][1]["error"], "model server returned 404: model 'deepseek-r1:1.5b' not found")
 
+    @override_settings(ASSISTANT_MAX_REPLY_TOKENS=300, ASSISTANT_MAX_THINKING_TOKENS=1024)
     async def test_model_without_thinking_is_retried_without_think(self):
         def handler(request):
             body = json.loads(request.content)
@@ -171,10 +175,13 @@ class ChatViewTests(TestCase):
             self.assertEqual("".join(d["token"] for e, d in events if e == "message"), "Hi there!")
             self.assertNotIn("error", [event for event, _ in events])
             self.assertEqual([body.get("think") for body in self.captured], [True, None])
+            # Without thinking, only the reply budget is left.
+            self.assertEqual([body["options"]["num_predict"] for body in self.captured], [1324, 300])
 
             # The model is remembered, so the next chat skips the failing attempt.
             await self.stream_with(handler)
             self.assertEqual([body.get("think") for body in self.captured], [True, None, None])
+            self.assertEqual(self.captured[2]["options"]["num_predict"], 300)
 
     async def test_other_400_is_not_retried(self):
         def handler(request):

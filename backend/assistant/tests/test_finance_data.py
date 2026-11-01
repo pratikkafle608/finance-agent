@@ -134,3 +134,9 @@ class FitsContextTests(SimpleTestCase):
         # (8192 - 300) tokens at about 3 characters each.
         self.assertTrue(fits_context("x" * 23000))
         self.assertFalse(fits_context("x" * 24000))
+
+    @override_settings(OLLAMA_NUM_CTX=8192, ASSISTANT_MAX_REPLY_TOKENS=300, ASSISTANT_MAX_THINKING_TOKENS=1024)
+    def test_thinking_needs_room_too(self):
+        # (8192 - 300 - 1024) tokens at about 3 characters each.
+        self.assertTrue(fits_context("x" * 20000, thinking=True))
+        self.assertFalse(fits_context("x" * 21000, thinking=True))
