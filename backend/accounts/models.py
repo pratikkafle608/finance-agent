@@ -27,3 +27,19 @@ class Account(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.get_account_type_display()})"
+
+
+class PendingSignup(models.Model):
+    """A signup waiting for its emailed code. The user is only created once
+    the code checks out, so an unverified email never holds a username."""
+
+    email = models.EmailField(unique=True)
+    username = models.CharField(max_length=30)
+    password_hash = models.CharField(max_length=128)
+    code_hash = models.CharField(max_length=64)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    sent_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+
+    def __str__(self):
+        return f"{self.username} <{self.email}>"

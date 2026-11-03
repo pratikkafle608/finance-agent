@@ -173,6 +173,17 @@ ASSISTANT_MAX_REPLY_TOKENS = env.int("ASSISTANT_MAX_REPLY_TOKENS", default=300)
 # Ollama counts them against the same limit as the reply.
 ASSISTANT_MAX_THINKING_TOKENS = env.int("ASSISTANT_MAX_THINKING_TOKENS", default=1024)
 
+# Email (signup verification codes). The console backend only prints
+# messages to the backend log; point these at an SMTP server to send them.
+EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend")
+EMAIL_HOST = env("EMAIL_HOST", default="localhost")
+EMAIL_PORT = env.int("EMAIL_PORT", default=587)
+EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")
+EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", default="")
+EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=True)
+EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=10)
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Selfonomics <no-reply@selfonomics.local>")
+
 # Market data
 FINNHUB_API_KEY = env("FINNHUB_API_KEY", default="")
 FRED_API_KEY = env("FRED_API_KEY", default="")

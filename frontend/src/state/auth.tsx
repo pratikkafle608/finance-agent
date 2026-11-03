@@ -6,7 +6,10 @@ type AuthState = {
   user: User | null;
   loading: boolean;
   login: (username: string, password: string) => Promise<void>;
-  signup: (username: string, password: string) => Promise<void>;
+  /** Emails a 6-digit code; resolves to the address it went to. */
+  signup: (username: string, email: string, password: string) => Promise<string>;
+  verifySignup: (email: string, code: string) => Promise<void>;
+  resendCode: (email: string) => Promise<void>;
   logout: () => Promise<void>;
 };
 
@@ -29,9 +32,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(data.user);
   }, []);
 
-  const signup = useCallback(async (username: string, password: string) => {
-    const data = await api<{ user: User }>("/api/auth/signup/", { method: "POST", body: { username, password } });
+  const signup = useCallback(async (username: string, email: string, password: string) => {
+    const data = await api<{ email: string }>("/api/auth/signup/", { method: "POST", body: { username, email, password } });
+    return data.email;
+  }, []);
+
+  const verifySignup = useCallback(async (email: string, code: string) => {
+    const data = await api<{ user: User }>("/api/auth/signup/verify/", { method: "POST", body: { email, code } });
     setUser(data.user);
+  }, []);
+
+  const resendCode = useCallback(async (email: string) => {
+    await api("/api/auth/signup/resend/", { method: "POST", body: { email } });
   }, []);
 
   const logout = useCallback(async () => {
@@ -39,7 +51,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }, []);
 
-  return <AuthContext.Provider value={{ user, loading, login, signup, logout }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user, loading, login, signup, verifySignup, resendCode, logout }}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthState {
