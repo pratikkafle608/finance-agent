@@ -1,46 +1,46 @@
 :root {
   color-scheme: dark;
 
-  /* Surfaces: page -> sidebar -> card -> raised (near-black forest greens) */
-  --bg: #060b08;
-  --bg-rgb: 6, 11, 8;
-  --panel: #09110d;
-  --surface: #0d1712;
-  --surface-2: #122019;
-  --surface-3: #182b21;
-  --line-rgb: 150, 200, 170;
+  /* Surfaces: page -> sidebar -> card -> raised (near-black navy blues) */
+  --bg: #050a17;
+  --bg-rgb: 5, 10, 23;
+  --panel: #08101f;
+  --surface: #0c1629;
+  --surface-2: #111e36;
+  --surface-3: #172744;
+  --line-rgb: 150, 175, 220;
   --border: rgba(var(--line-rgb), 0.1);
   --border-strong: rgba(var(--line-rgb), 0.2);
 
   /* Ink */
-  --text: #e4efe8;
-  --text-2: #a3b9ab;
-  --muted: #6c8374;
+  --text: #e3eaf7;
+  --text-2: #a3b2cc;
+  --muted: #6f7f9c;
 
-  /* Brand: matte green on deep forest green */
-  --accent: #5a9e7c;
-  --accent-rgb: 90, 158, 124;
-  --accent-strong: #3e7d5e;
+  /* Brand: bright blue on deep navy */
+  --accent: #5b8def;
+  --accent-rgb: 91, 141, 239;
+  --accent-strong: #3b6fd4;
   --accent-soft: rgba(var(--accent-rgb), 0.13);
-  --deep: #1c3d2d;
-  --deep-2: #24503b;
-  --deep-rgb: 36, 80, 59;
-  --brand-gradient: linear-gradient(135deg, #4f9372 0%, #24503b 55%, #16301f 100%);
-  --button-gradient: linear-gradient(135deg, #2f6b4e, #1d4432);
+  --deep: #1a2f5c;
+  --deep-2: #22407a;
+  --deep-rgb: 34, 64, 122;
+  --brand-gradient: linear-gradient(135deg, #4f7fe0 0%, #22407a 55%, #13244a 100%);
+  --button-gradient: linear-gradient(135deg, #2d5bb8, #1c3c80);
 
   /* Charts (validated against --surface for dark mode) */
-  --chart-1: #3d9970;
-  --chart-1-rgb: 61, 153, 112;
+  --chart-1: #4a8fe7;
+  --chart-1-rgb: 74, 143, 231;
   --chart-2: #d95926;
-  --grid: #16261d;
-  --axis: #24382c;
+  --grid: #142039;
+  --axis: #22324f;
 
   /* Status: always paired with an icon + label */
   --good: #22c55e;
   --warning: #fab219;
   --critical: #f06a6a;
 
-  --shadow-rgb: 1, 5, 3;
+  --shadow-rgb: 1, 3, 10;
   --radius: 14px;
   --radius-sm: 10px;
   --shadow: 0 10px 30px rgba(var(--shadow-rgb), 0.5);

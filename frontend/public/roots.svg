@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMin slice" fill="none" stroke="#7fbf9a" stroke-linecap="round" stroke-linejoin="round">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMin slice" fill="none" stroke="#7fa6e6" stroke-linecap="round" stroke-linejoin="round">
   <!-- Left root system: taproot, then thinner branches and hair roots -->
   <path stroke-width="2.6" d="M240 0C250 120 200 210 230 330C260 450 210 560 240 700C262 800 230 900 250 1000"/>
   <path stroke-width="1.6" d="M228 300C300 340 360 330 430 390C490 440 520 520 600 560"/>
