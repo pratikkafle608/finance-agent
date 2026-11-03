@@ -155,7 +155,7 @@ CELERY_BEAT_SCHEDULE = {
 
 # Ollama / assistant
 OLLAMA_HOST = env("OLLAMA_HOST", default="http://ollama:11434")
-OLLAMA_MODEL = env("OLLAMA_MODEL", default="phi3.5")
+OLLAMA_MODEL = env("OLLAMA_MODEL", default="deepseek-r1:1.5b")
 OLLAMA_NUM_PARALLEL = env.int("OLLAMA_NUM_PARALLEL", default=1)
 # One context window for every request: Ollama reloads the model when it
 # changes. 8192 tokens fits a full 300-row transaction context plus a reply.
@@ -167,8 +167,11 @@ OLLAMA_KEEP_ALIVE = env.int("OLLAMA_KEEP_ALIVE", default=-1)
 # each row costs about a second of prompt processing, so keep this small.
 ASSISTANT_FULL_DATA_ROWS = env.int("ASSISTANT_FULL_DATA_ROWS", default=40)
 # Hard cap on a chat reply's length; on CPU each token takes about half a
-# second. Reasoning models (R1) spend these on thinking too: raise it for them.
+# second.
 ASSISTANT_MAX_REPLY_TOKENS = env.int("ASSISTANT_MAX_REPLY_TOKENS", default=300)
+# Extra tokens a reasoning model (R1) may spend thinking before it answers;
+# Ollama counts them against the same limit as the reply.
+ASSISTANT_MAX_THINKING_TOKENS = env.int("ASSISTANT_MAX_THINKING_TOKENS", default=1024)
 
 # Market data
 FINNHUB_API_KEY = env("FINNHUB_API_KEY", default="")

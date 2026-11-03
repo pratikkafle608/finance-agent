@@ -6,12 +6,12 @@ from django.test import SimpleTestCase, override_settings
 from assistant.ollama import model_fields, warm_up
 
 
-@override_settings(OLLAMA_HOST="http://ollama:11434", OLLAMA_MODEL="phi3.5", OLLAMA_NUM_CTX=8192, OLLAMA_KEEP_ALIVE=-1)
+@override_settings(OLLAMA_HOST="http://ollama:11434", OLLAMA_MODEL="deepseek-r1:1.5b", OLLAMA_NUM_CTX=8192, OLLAMA_KEEP_ALIVE=-1)
 class OllamaTests(SimpleTestCase):
     def test_model_fields_share_context_size_and_keep_alive(self):
         self.assertEqual(
             model_fields(temperature=0.2),
-            {"model": "phi3.5", "keep_alive": -1, "options": {"num_ctx": 8192, "temperature": 0.2}},
+            {"model": "deepseek-r1:1.5b", "keep_alive": -1, "options": {"num_ctx": 8192, "temperature": 0.2}},
         )
 
     @mock.patch("assistant.ollama.httpx.post")
