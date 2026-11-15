@@ -26,6 +26,7 @@ INSTALLED_APPS = [
     "accounts",
     "budget",
     "market",
+    "filings",
     "assistant",
 ]
 
@@ -151,7 +152,23 @@ CELERY_BEAT_SCHEDULE = {
         "task": "assistant.tasks.warm_model",
         "schedule": 5 * 60,
     },
+    # New Form 4 / Schedule 13D filings by tracked people and funds, from
+    # SEC's live feed (which lists a filing minutes after it's accepted).
+    "poll-tracked-filers": {
+        "task": "filings.tasks.poll_tracked_filers",
+        "schedule": env.int("FILINGS_POLL_SECONDS", default=2 * 60),
+    },
+    # Rechecks the last week of each tracked filer's EDGAR history for
+    # anything the live feed missed.
+    "catch-up-filings": {
+        "task": "filings.tasks.catch_up_filings",
+        "schedule": 6 * 60 * 60,
+    },
 }
+
+# SEC EDGAR refuses requests without a contact in the User-Agent: a name and
+# email, e.g. "Selfonomics you@example.com". Filing alerts stay off until set.
+SEC_EDGAR_IDENTITY = env("SEC_EDGAR_IDENTITY", default="")
 
 # Ollama / assistant
 OLLAMA_HOST = env("OLLAMA_HOST", default="http://ollama:11434")

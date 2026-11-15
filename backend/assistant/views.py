@@ -8,12 +8,13 @@ from django.http import JsonResponse, StreamingHttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
+from filings.services.lookup import filings_answer, filings_for_question
 from market.models import Symbol
 
 from .busy import chat_in_progress
 from .context import build_context, stock_analyses
 from .factcheck import contradicted_directions, contradicted_readings, misattributed_numbers, unsupported_numbers
-from .intent import ADD_TRANSACTION, GENERAL, UPDATE_TRANSACTION, classify_intent, extract_tickers
+from .intent import ADD_TRANSACTION, GENERAL, SEC_FILINGS, UPDATE_TRANSACTION, classify_intent, extract_tickers
 from .ollama import model_fields
 from .transactions import add_transaction, update_transaction
 from .think import ThinkTagFilter
@@ -46,6 +47,13 @@ STOCK_INSTRUCTIONS = (
     "a reading bullish, bearish, risky or safe unless the analysis says so, and don't "
     "confuse beta with volatility. Do not calculate new numbers, give price targets or "
     "predict future prices."
+)
+# Placed right before the question when it's about SEC filings.
+FILINGS_INSTRUCTIONS = (
+    "Answer using the SEC filings above, in a few short sentences: who filed, which form and "
+    "when, which company it is about, and what they bought, sold or own. Copy share counts, "
+    "prices, dollar amounts, percentages and dates exactly as written. If the filings don't "
+    "answer the question, say so. Do not calculate new numbers or predict prices."
 )
 # Sent as Ollama's system message, so it applies to every chat without
 # changing the prompt. Replies are capped at ASSISTANT_MAX_REPLY_TOKENS too;
@@ -82,7 +90,9 @@ def clean_history(raw) -> list[dict]:
     return turns[-MAX_HISTORY_MESSAGES:]
 
 
-def build_prompt(message: str, context: str, history: list[dict], stock_analysis: bool = False) -> str:
+def build_prompt(
+    message: str, context: str, history: list[dict], stock_analysis: bool = False, filings: bool = False
+) -> str:
     if not context and not history:
         return message
     sections = []
@@ -93,6 +103,8 @@ def build_prompt(message: str, context: str, history: list[dict], stock_analysis
         sections.append("### Conversation so far\n" + "\n".join(lines))
     if stock_analysis:
         sections.append(f"### How to answer\n{STOCK_INSTRUCTIONS}")
+    elif filings:
+        sections.append(f"### How to answer\n{FILINGS_INSTRUCTIONS}")
     sections.append(f"### Question\n{message}")
     return "\n\n".join(sections)
 
@@ -226,9 +238,17 @@ async def chat(request):
                 intent, tickers = previous_intent, tickers or previous_tickers
                 break
     previous_question = next((t["content"] for t in reversed(history) if t["role"] == "user"), "")
-    analyses = await sync_to_async(stock_analyses)(user, intent, tickers)
-    context = await sync_to_async(build_context)(user, intent, tickers, message, previous_question, analyses)
-    prompt = build_prompt(message, context, history, stock_analysis=bool(analyses))
+    # Filings questions may fetch from EDGAR; any other question only gets
+    # stored filings by a filer it names ("is Icahn still buying?").
+    filings = await sync_to_async(filings_for_question)(user, message, tickers, intent == SEC_FILINGS)
+    if filings and intent == GENERAL:
+        intent = SEC_FILINGS
+    analyses = [] if intent == SEC_FILINGS else await sync_to_async(stock_analyses)(user, intent, tickers)
+    context = await sync_to_async(build_context)(
+        user, intent, tickers, message, previous_question, analyses, filings
+    )
+    filings_question = intent == SEC_FILINGS and bool(filings)
+    prompt = build_prompt(message, context, history, stock_analysis=bool(analyses), filings=filings_question)
 
     async def event_stream():
         yield f"event: meta\ndata: {json.dumps({'intent': intent, 'tickers': tickers})}\n\n"
@@ -309,6 +329,18 @@ async def chat(request):
                 yield f"event: replace\ndata: {json.dumps(replacement)}\n\n"
             else:
                 yield f"data: {json.dumps({'token': STOCK_DISCLAIMER})}\n\n"
+        elif filings_question:
+            # Same check for filings: a share count or price the filings
+            # don't contain means the model misread them (and if the model
+            # failed, the parsed filings still answer the question).
+            text = "".join(answer)
+            problems = [f"{n} isn't in the filings" for n in unsupported_numbers(text, prompt)]
+            if not text.strip():
+                problems = ["the model gave no answer"]
+            if problems:
+                logger.info("replacing filings answer: %s", "; ".join(problems))
+                replacement = {"content": filings_answer(filings), "problems": problems}
+                yield f"event: replace\ndata: {json.dumps(replacement)}\n\n"
         if error:
             yield f"event: error\ndata: {json.dumps({'error': error})}\n\n"
         yield "event: done\ndata: {}\n\n"

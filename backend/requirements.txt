@@ -8,6 +8,9 @@ uvicorn[standard]==0.30.1
 celery==5.4.0
 django-celery-beat==2.7.0
 redis==5.0.7
+# Celery's broker library, pinned: kombu 5.6+ needs redis-py 6, and an
+# unpinned rebuild picks it up and crash-loops the worker.
+kombu==5.5.4
 # Tests only: in-memory Redis for the chat/summary coordination
 fakeredis==2.40.0
 httpx==0.27.0
@@ -15,3 +18,6 @@ yfinance==1.7.0
 rapidfuzz==3.14.6
 scikit-learn==1.9.1
 ta==0.11.0
+# SEC EDGAR: parses Form 4 / Schedule 13D filings. py-sec-edgar (the live
+# filings feed) isn't on PyPI: see install_py_sec_edgar.sh.
+edgartools==6.2.0

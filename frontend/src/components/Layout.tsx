@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { ChartLine, ChartPie, Landmark, LogOut, Menu, MessageSquarePlus, Sparkles, Target } from "lucide-react";
+import { ChartLine, ChartPie, FileText, Landmark, LogOut, Menu, MessageSquarePlus, Sparkles, Target } from "lucide-react";
 import { useAuth } from "../state/auth";
 import { useChat } from "../state/chat";
+import { useFilingAlerts } from "../lib/useFilingAlerts";
 
 const SECTIONS = [
   { to: "/spending", label: "Spending insights", sub: "Where your money goes", icon: ChartPie },
   { to: "/market", label: "Market", sub: "Prices & news summaries", icon: ChartLine },
+  { to: "/filings", label: "SEC filings", sub: "Insider & 13D alerts", icon: FileText },
   { to: "/goals", label: "Plans & goals", sub: "Budgets and savings", icon: Target },
   { to: "/finance", label: "Personal finance", sub: "Accounts & transactions", icon: Landmark },
 ];
@@ -25,6 +27,7 @@ export default function Layout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
+  const unreadFilings = useFilingAlerts();
 
   useEffect(() => setOpen(false), [location.pathname]);
 
@@ -67,6 +70,11 @@ export default function Layout() {
               {label}
               <span className="nav-sub">{sub}</span>
             </span>
+            {to === "/filings" && unreadFilings > 0 && (
+              <span className="nav-badge" aria-label={`${unreadFilings} new filing alerts`}>
+                {unreadFilings > 99 ? "99+" : unreadFilings}
+              </span>
+            )}
           </NavLink>
         ))}
 

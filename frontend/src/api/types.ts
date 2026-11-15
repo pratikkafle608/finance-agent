@@ -125,3 +125,25 @@ export type StockAnalysis = {
   signals: { name: string; reading: string; tone: "good" | "bad" | "warn" | "neutral" }[];
   series: { t: string; close: number; sma50: number | null; sma200: number | null; bb_upper: number | null; bb_lower: number | null }[];
 };
+
+/** A person or fund (by SEC CIK) the user gets filing alerts for. */
+export type TrackedFiler = { id: number; cik: string; name: string; added_at: string };
+
+export type EntityMatch = { cik: string; name: string };
+
+/** A Form 4 (insider trade) or Schedule 13D (5%+ stake), parsed from EDGAR. */
+export type Filing = {
+  id: number;
+  accession_no: string;
+  form: string;
+  filed_on: string | null;
+  filer_name: string;
+  issuer_name: string;
+  issuer_ticker: string;
+  url: string;
+  facts: string[];
+  parsed_at: string | null;
+  detected_at: string;
+};
+
+export type FilingAlert = { id: number; filing: Filing; created_at: string; read_at: string | null };

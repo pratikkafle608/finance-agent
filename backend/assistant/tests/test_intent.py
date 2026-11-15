@@ -7,6 +7,7 @@ from assistant.intent import (
     GENERAL,
     MARKET,
     MAX_TICKERS,
+    SEC_FILINGS,
     SPENDING_SUMMARY,
     TRANSACTION_SEARCH,
     classify_intent,
@@ -17,6 +18,21 @@ from assistant.intent import (
 class ClassifyIntentTests(SimpleTestCase):
     def assertIntent(self, message, expected, tickers=()):
         self.assertEqual(classify_intent(message, tickers), expected, message)
+
+    def test_sec_filings(self):
+        for message in [
+            "What did Icahn file this week?",
+            "any new Form 4 from Ackman?",
+            "Show me the latest 13D/A filings",
+            "Is there insider selling at $NVDA?",
+            "what did the billionaires I track buy",
+            "Should I buy what Icahn bought in his latest schedule 13D?",
+        ]:
+            self.assertIntent(message, SEC_FILINGS)
+
+    def test_tax_filing_and_disputes_are_not_sec_filings(self):
+        self.assertIntent("when is my tax filing due", GENERAL)
+        self.assertIntent("I filed a dispute on a charge", TRANSACTION_SEARCH)
 
     def test_financial_advice(self):
         for message in [
