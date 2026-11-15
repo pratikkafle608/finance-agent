@@ -1,5 +1,6 @@
 import json
 from contextlib import ExitStack, contextmanager
+from datetime import date
 from decimal import Decimal
 from unittest import mock
 
@@ -394,3 +395,75 @@ class StockAnswerTests(TestCase):
         events = await self.ask("Inflation is 3.2% now.", analyses=[])
         self.assertNotIn("replace", [event for event, _ in events])
         self.assertNotIn("analysis", [event for event, _ in events])
+
+
+class FilingsAnswerTests(TestCase):
+    """Questions about SEC filings are answered from the parsed filings."""
+
+    def setUp(self):
+        from filings.models import Filing
+
+        self.captured = []
+        self.filing = Filing(
+            accession_no="0001539497-26-002987",
+            form="SCHEDULE 13D/A",
+            filed_on=date(2026, 11, 13),
+            filer_name="Icahn Enterprises L.P. / Carl C. Icahn",
+            issuer_name="Centuri Holdings, Inc.",
+            issuer_ticker="CTRI",
+            url="https://www.sec.gov/icahn-index.htm",
+            facts=["They report beneficially owning 12,672,350 shares, 12.55% of Common Stock."],
+        )
+
+    async def ask(self, message, *chunks, filings=None, status=200):
+        def handler(request):
+            self.captured.append(json.loads(request.content))
+            return httpx.Response(status, content=ndjson(*chunks) if status == 200 else b'{"error": "boom"}')
+
+        found = [self.filing] if filings is None else filings
+        with (
+            fake_ollama(handler),
+            mock.patch("assistant.views.filings_for_question", return_value=found) as lookup,
+            mock.patch("assistant.views.stock_analyses", side_effect=AssertionError("no stock analysis")),
+        ):
+            response = await self.async_client.post(
+                "/api/chat/", data=json.dumps({"message": message}), content_type="application/json"
+            )
+            body = b"".join([chunk async for chunk in response.streaming_content])
+        self.lookup = lookup
+        return parse_sse(body)
+
+    async def test_prompt_holds_only_the_filings_and_how_to_answer(self):
+        events = await self.ask("What did Icahn file this week?", "Icahn owns 12.55% of Centuri.")
+        self.assertEqual(events[0], ("meta", {"intent": "sec_filings", "tickers": []}))
+        self.assertEqual(self.lookup.call_args.args[1:], ("What did Icahn file this week?", [], True))
+        prompt = self.captured[0]["prompt"]
+        self.assertIn("SCHEDULE 13D/A filed 2026-11-13 by Icahn Enterprises L.P. / Carl C. Icahn", prompt)
+        self.assertIn("- They report beneficially owning 12,672,350 shares, 12.55% of Common Stock.", prompt)
+        self.assertIn("### How to answer\nAnswer using the SEC filings above", prompt)
+        self.assertNotIn("Account balances", prompt)
+        self.assertNotIn("replace", [event for event, _ in events])
+
+    async def test_invented_figure_is_replaced_with_the_parsed_filings(self):
+        with self.assertLogs("assistant.views", "INFO"):
+            events = await self.ask("What did Icahn file?", "Icahn bought 5,000,000 more shares.")
+        replace = dict(events)["replace"]
+        self.assertEqual(replace["problems"], ["5000000 isn't in the filings"])
+        self.assertIn("([SEC filing](https://www.sec.gov/icahn-index.htm))", replace["content"])
+        self.assertIn("- They report beneficially owning 12,672,350 shares", replace["content"])
+
+    async def test_model_failure_still_answers_from_the_filings(self):
+        with self.assertLogs("assistant.views", "INFO"):
+            events = await self.ask("What did Icahn file?", status=500)
+        self.assertEqual([event for event, _ in events], ["meta", "replace", "error", "done"])
+
+    async def test_general_question_naming_a_filer_becomes_a_filings_question(self):
+        events = await self.ask("Is Icahn still at it?", "Yes, he owns 12.55% of Centuri.")
+        self.assertEqual(events[0][1]["intent"], "sec_filings")
+        self.assertEqual(self.lookup.call_args.args[3], False)
+
+    async def test_filings_question_with_nothing_found_says_so_without_checking(self):
+        events = await self.ask("Any new 13D filings?", "I couldn't find any.", filings=[])
+        self.assertIn("SEC filings: none found", self.captured[0]["prompt"])
+        self.assertNotIn("### How to answer", self.captured[0]["prompt"])
+        self.assertNotIn("replace", [event for event, _ in events])

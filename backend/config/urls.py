@@ -25,6 +25,7 @@ urlpatterns = [
     path("api/accounts/", include("accounts.urls")),
     path("api/budget/", include("budget.urls")),
     path("api/market/", include("market.urls")),
+    path("api/filings/", include("filings.urls")),
 ]
 
 # uvicorn doesn't serve static files the way runserver does; this is a no-op

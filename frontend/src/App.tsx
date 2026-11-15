@@ -12,6 +12,7 @@ const SpendingPage = lazy(() => import("./pages/SpendingPage"));
 const MarketPage = lazy(() => import("./pages/MarketPage"));
 const GoalsPage = lazy(() => import("./pages/GoalsPage"));
 const FinancePage = lazy(() => import("./pages/FinancePage"));
+const FilingsPage = lazy(() => import("./pages/FilingsPage"));
 
 function Section({ page }: { page: ReactNode }) {
   return <Suspense fallback={<div className="page" aria-busy="true" />}>{page}</Suspense>;
@@ -37,6 +38,7 @@ function AuthedApp() {
           <Route path="market" element={<Section page={<MarketPage />} />} />
           <Route path="goals" element={<Section page={<GoalsPage />} />} />
           <Route path="finance" element={<Section page={<FinancePage />} />} />
+          <Route path="filings" element={<Section page={<FilingsPage />} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

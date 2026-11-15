@@ -6,13 +6,14 @@ from django.utils import timezone
 
 from accounts.models import Account
 from budget.models import Budget, Goal, Transaction
+from filings.services.lookup import filings_section
 from market.models import Symbol
 from market.services.analysis import analysis_flags, analyze_ticker, describe_analysis
 from market.services.ingest import get_or_create_symbol, ingest_symbol, refresh_quote
 from market.tasks import enqueue, summarize_news_task
 
 from .finance_data import build_finance_context
-from .intent import FINANCIAL_ADVICE, MARKET
+from .intent import FINANCIAL_ADVICE, MARKET, SEC_FILINGS
 
 logger = logging.getLogger(__name__)
 
@@ -187,7 +188,7 @@ def analysis_section(analyses) -> str:
 
 
 def build_context(
-    user, intent: str, tickers=(), question: str = "", previous_question: str = "", analyses=()
+    user, intent: str, tickers=(), question: str = "", previous_question: str = "", analyses=(), filings=()
 ) -> str:
     """A grounded snapshot for the model to answer from. Signed-in users'
     questions always get their own data - totals over every imported
@@ -195,13 +196,20 @@ def build_context(
     budgets and goals - whatever the intent, so any question about their
     money is answered from their records. Market data is added for market
     and advice questions; a market question with stock analysis gets just
-    balances, quotes and the analysis. Anonymous users only get public
-    market data.
+    balances, quotes and the analysis. A question about SEC filings gets
+    just the parsed filings; any other question naming a tracked filer gets
+    them added. Anonymous users only get public market data and filings.
     """
+    if intent == SEC_FILINGS:
+        # The filings alone: the small model answers best from a short prompt.
+        return filings_section(filings)
+
     if user is None:
         sections = [_market_snapshot(None, tickers)] if intent == MARKET else []
         if analyses:
             sections.append(analysis_section(analyses))
+        if filings:
+            sections.append(filings_section(filings))
         return "\n\n".join(sections)
 
     if intent == MARKET and analyses:
@@ -219,4 +227,6 @@ def build_context(
         sections.append(_market_snapshot(user, tickers))
     if analyses:
         sections.append(analysis_section(analyses))
+    if filings:
+        sections.append(filings_section(filings))
     return "\n\n".join(sections)
