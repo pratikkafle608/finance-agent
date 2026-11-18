@@ -143,9 +143,10 @@ class SignupTests(APITestCase):
         self.assertEqual(len(mail.outbox), 1)
 
     def test_mail_failure_saves_nothing(self):
-        with mock.patch("accounts.auth_views.send_mail", side_effect=smtplib.SMTPException("down")):
+        with mock.patch("accounts.auth_views.send_mail", side_effect=smtplib.SMTPException("down")),                 self.assertLogs("accounts.auth_views", "ERROR") as logs:
             response = self._post("bob", "S3cure-pass!")[1]
         self.assertEqual(response.status_code, 502)
+        self.assertIn("down", logs.output[0])
         self.assertFalse(PendingSignup.objects.exists())
 
     def test_username_taken_while_waiting_for_the_code(self):

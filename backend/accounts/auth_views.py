@@ -1,3 +1,4 @@
+import logging
 import re
 import secrets
 import smtplib
@@ -20,6 +21,8 @@ from rest_framework.views import APIView
 
 from .models import PendingSignup
 
+
+logger = logging.getLogger(__name__)
 
 USERNAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{2,29}")
 PASSWORD_MIN_LENGTH = 8
@@ -139,6 +142,10 @@ def _send_code(pending: PendingSignup) -> bool:
             [pending.email],
         )
     except (smtplib.SMTPException, OSError):
+        # Gmail closes the connection after rejecting a login, so a bad app
+        # password often shows up here as SMTPServerDisconnected, not a 535.
+        logger.exception("Couldn't send the signup code via %s:%s as %r",
+                         settings.EMAIL_HOST, settings.EMAIL_PORT, settings.EMAIL_HOST_USER)
         return False
     now = timezone.now()
     pending.code_hash = _code_hash(pending.email, code)
