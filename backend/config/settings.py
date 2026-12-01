@@ -182,8 +182,6 @@ OLLAMA_NUM_CTX = env.int("OLLAMA_NUM_CTX", default=4096)
 # CPU threads Ollama runs the model on; 0 lets Ollama pick (one per physical
 # core). Part of the load settings, so every request sends the same value.
 OLLAMA_NUM_THREAD = env.int("OLLAMA_NUM_THREAD", default=0)
-# Keep the model's weights pinned in RAM so an idle model isn't paged out.
-OLLAMA_USE_MLOCK = env.bool("OLLAMA_USE_MLOCK", default=True)
 # Seconds Ollama keeps the model loaded after a request; negative = forever.
 OLLAMA_KEEP_ALIVE = env.int("OLLAMA_KEEP_ALIVE", default=-1)
 # Users with at most this many transactions get every row in the assistant's

@@ -25,7 +25,7 @@ def ok_response(*args, **kwargs):
 
 
 @override_settings(OLLAMA_HOST="http://ollama:11434", OLLAMA_MODEL="deepseek-r1:1.5b", OLLAMA_NUM_CTX=4096,
-                   OLLAMA_NUM_THREAD=0, OLLAMA_USE_MLOCK=False, OLLAMA_KEEP_ALIVE=-1)
+                   OLLAMA_NUM_THREAD=0, OLLAMA_KEEP_ALIVE=-1)
 class PrimeTests(TestCase):
     def setUp(self):
         self.redis = self.enterContext(fake_redis())

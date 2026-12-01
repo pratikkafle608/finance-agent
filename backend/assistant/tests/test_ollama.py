@@ -11,7 +11,6 @@ from assistant.ollama import async_client, model_fields, warm_up
     OLLAMA_MODEL="deepseek-r1:1.5b",
     OLLAMA_NUM_CTX=4096,
     OLLAMA_NUM_THREAD=0,
-    OLLAMA_USE_MLOCK=False,
     OLLAMA_KEEP_ALIVE=-1,
 )
 class OllamaTests(SimpleTestCase):
@@ -21,13 +20,10 @@ class OllamaTests(SimpleTestCase):
             {"model": "deepseek-r1:1.5b", "keep_alive": -1, "options": {"num_ctx": 4096, "temperature": 0.2}},
         )
 
-    @override_settings(OLLAMA_NUM_THREAD=4, OLLAMA_USE_MLOCK=True)
-    def test_thread_count_and_memory_lock_are_sent_with_every_request(self):
-        # Load settings: a request that left them out would reload the model.
-        self.assertEqual(
-            model_fields(num_predict=10)["options"],
-            {"num_ctx": 4096, "num_thread": 4, "use_mlock": True, "num_predict": 10},
-        )
+    @override_settings(OLLAMA_NUM_THREAD=4)
+    def test_thread_count_is_sent_with_every_request(self):
+        # A load setting: a request that left it out would reload the model.
+        self.assertEqual(model_fields(num_predict=10)["options"], {"num_ctx": 4096, "num_thread": 4, "num_predict": 10})
 
     async def test_chats_share_one_client_per_event_loop(self):
         first, second = async_client(), async_client()

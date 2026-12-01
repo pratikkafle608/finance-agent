@@ -2,7 +2,7 @@
 model serves them all.
 
 Ollama reloads the model whenever a request asks for different runner
-settings (context size, thread count, memory locking), and on CPU a reload
+settings (context size, thread count), and on CPU a reload
 takes as long as a reply. Chat, news summaries and the warm-up therefore all
 send the same settings, and keep_alive keeps the model in memory between
 requests instead of unloading it after 5 minutes.
@@ -24,10 +24,6 @@ def runner_options() -> dict:
     options = {"num_ctx": settings.OLLAMA_NUM_CTX}
     if settings.OLLAMA_NUM_THREAD > 0:
         options["num_thread"] = settings.OLLAMA_NUM_THREAD
-    if settings.OLLAMA_USE_MLOCK:
-        # Pins the weights in RAM so an idle model isn't paged out and the
-        # next chat doesn't wait on the disk.
-        options["use_mlock"] = True
     return options
 
 
@@ -58,6 +54,8 @@ R1_USER = "<｜User｜>"
 R1_ASSISTANT = "<｜Assistant｜>"
 # An empty reasoning block: R1 continues straight with the answer.
 R1_SKIP_THINKING = "<think>\n\n</think>\n\n"
+# How R1's template opens a reply it should reason in.
+R1_OPEN_THINKING = "<think>\n"
 
 
 def is_r1() -> bool:
@@ -66,16 +64,24 @@ def is_r1() -> bool:
     return "deepseek-r1" in settings.OLLAMA_MODEL.lower()
 
 
-def r1_raw_fields(system: str, prompt: str, answer: bool = True, thoughts: str = "") -> dict:
+def r1_raw_fields(
+    system: str, prompt: str, answer: bool = True, thoughts: str = "", reasoning: bool = False
+) -> dict:
     """A raw request laid out exactly as R1's template would, so it shares
-    Ollama's cache with templated requests. With `answer`, the reply opens
-    with a closed reasoning block (empty, or the `thoughts` it already had)
-    and R1 goes straight to the answer; without, it stops after the user's
-    text (for priming the cache)."""
+    Ollama's cache with templated requests. By default the reply opens with
+    a closed reasoning block - empty, or the `thoughts` R1 already wrote -
+    and R1 goes straight to the answer. With `reasoning`, the block is left
+    open for R1 to reason in; without `answer`, the text stops after the
+    user's part (for priming the cache)."""
     text = f"{system}{R1_USER}{prompt}"
-    if answer:
-        reasoning = f"<think>\n{thoughts.strip()}\n</think>\n\n" if thoughts.strip() else R1_SKIP_THINKING
-        text += f"{R1_ASSISTANT}{reasoning}"
+    if reasoning:
+        text += f"{R1_ASSISTANT}{R1_OPEN_THINKING}"
+    elif answer and thoughts.strip():
+        # Exactly the text R1 generated, so its tokens are still cached.
+        newline = "" if thoughts.endswith("\n") else "\n"
+        text += f"{R1_ASSISTANT}{R1_OPEN_THINKING}{thoughts}{newline}</think>\n\n"
+    elif answer:
+        text += f"{R1_ASSISTANT}{R1_SKIP_THINKING}"
     return {"prompt": text, "raw": True}
 
 
