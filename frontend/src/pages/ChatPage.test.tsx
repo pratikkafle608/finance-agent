@@ -78,4 +78,27 @@ describe("ChatPage", () => {
     renderChat();
     expect(screen.getByText("Saved answer")).toBeInTheDocument();
   });
+
+  it("asks the backend to prime the model once the user is known", async () => {
+    const fetchMock = mockBackend([]);
+    renderChat();
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url, init]) => url === "/api/chat/prime/" && init?.method === "POST")).toBe(true),
+    );
+  });
+
+  it("joins a fast stream of tokens into one answer", async () => {
+    const words = "You spent 191.00 on dining in September .".split(" ");
+    mockBackend([
+      sse("status", { status: "reading" }),
+      ...words.map((w, i) => sse(null, { token: i ? ` ${w}` : w })),
+      sse("done", {}),
+    ]);
+    const user = userEvent.setup();
+    renderChat();
+    await user.type(screen.getByLabelText("Ask about your finances"), "dining?{Enter}");
+    expect(await screen.findByText("You spent 191.00 on dining in September .")).toBeInTheDocument();
+    // No reasoning was streamed, so no "Thought for" panel either.
+    expect(screen.queryByText(/Thought for/)).not.toBeInTheDocument();
+  });
 });

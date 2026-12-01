@@ -34,9 +34,15 @@ services:
     volumes:
       - ollama_data:/root/.ollama
     environment:
-      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-1}
+      # Two slots: one keeps the chat's already-read context (see
+      # assistant/prime.py) while news summaries use the other. Each slot of
+      # deepseek-r1:1.5b at 4K context is ~120 MB of KV cache.
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-2}
       OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:--1}
-      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_NUM_CTX:-8192}
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_NUM_CTX:-4096}
+    # Lets the model's weights be pinned in RAM (OLLAMA_USE_MLOCK).
+    ulimits:
+      memlock: -1
     deploy:
       resources:
         limits:

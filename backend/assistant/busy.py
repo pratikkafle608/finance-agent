@@ -1,13 +1,14 @@
 """Lets news summaries step aside while someone is chatting.
 
-Ollama handles one request at a time (OLLAMA_NUM_PARALLEL=1), so a summary
-that starts mid-chat makes the user wait for it. Each chat holds a key in
+On a CPU, a summary that runs mid-chat slows the reply (with one Ollama
+slot the chat waits for it; with two they share the cores). Each chat holds a key in
 Redis while it streams; the summarizer checks for one before each article
 and defers the rest if a chat is running. A key per chat (rather than a
 counter) means a crashed worker can't leave the count wrong: its key just
 expires.
 """
 
+import asyncio
 import logging
 import uuid
 from contextlib import asynccontextmanager
@@ -60,3 +61,20 @@ def chat_active() -> bool:
     except redis.RedisError:
         logger.warning("could not check for running chats", exc_info=True)
         return False
+
+
+async def wait_for_priming(user_id, timeout: float = 120.0, poll: float = 0.5) -> None:
+    """Waits while this user's chat context is being primed (see prime.py),
+    so the question lands on the primed slot instead of reading everything
+    again alongside it. Gives up after `timeout` or if Redis is down."""
+    key = f"{KEY_PREFIX}prime:{user_id}"
+    client = _async_client()
+    try:
+        waited = 0.0
+        while waited < timeout and await client.exists(key):
+            await asyncio.sleep(poll)
+            waited += poll
+    except redis.RedisError:
+        logger.warning("could not check for chat priming", exc_info=True)
+    finally:
+        await client.aclose()

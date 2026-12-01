@@ -11,12 +11,15 @@ from django.views.decorators.http import require_GET, require_POST
 from filings.services.lookup import filings_answer, filings_for_question
 from market.models import Symbol
 
-from .busy import chat_in_progress
+from market.tasks import enqueue
+
+from .busy import chat_in_progress, wait_for_priming
 from .context import build_context, stock_analyses
 from .factcheck import contradicted_directions, contradicted_readings, misattributed_numbers, unsupported_numbers
 from .intent import ADD_TRANSACTION, GENERAL, SEC_FILINGS, UPDATE_TRANSACTION, classify_intent, extract_tickers
-from .ollama import model_fields
+from .ollama import async_client, is_r1, model_fields, r1_raw_fields
 from .transactions import add_transaction, update_transaction
+from .tasks import prime_chat as prime_chat_task
 from .think import ThinkTagFilter
 
 logger = logging.getLogger(__name__)
@@ -24,7 +27,7 @@ logger = logging.getLogger(__name__)
 SYSTEM_PREAMBLE = (
     "You are Selfonomics, the user's personal finance assistant; talk to the "
     "user directly as \"you\". The context "
-    "below is computed from the user's own imported bank transactions and "
+    "in the message is computed from the user's own imported bank transactions and "
     "records (and, where relevant, current market quotes and news). Answer "
     "the question about THIS user's money from that data: name the specific "
     "months, categories, merchants and amounts you rely on. The totals, "
@@ -55,13 +58,16 @@ FILINGS_INSTRUCTIONS = (
     "prices, dollar amounts, percentages and dates exactly as written. If the filings don't "
     "answer the question, say so. Do not calculate new numbers or predict prices."
 )
-# Sent as Ollama's system message, so it applies to every chat without
-# changing the prompt. Replies are capped at ASSISTANT_MAX_REPLY_TOKENS too;
-# this keeps the model from being cut off mid-thought.
+# Replies are capped at ASSISTANT_MAX_REPLY_TOKENS too; this keeps the model
+# from being cut off mid-thought.
 REPLY_STYLE = (
     "You are a concise personal finance assistant. Keep every answer short: at most "
     "about 120 words, a few sentences or up to five brief bullet points."
 )
+# Ollama's system message. It is identical for every chat, so it starts
+# every prompt and Ollama reuses its already-processed tokens instead of
+# reading it again; everything that changes comes after it.
+SYSTEM_MESSAGE = f"{REPLY_STYLE}\n\n{SYSTEM_PREAMBLE}"
 # Added by the server, not left to the model, so every stock answer carries it.
 STOCK_DISCLAIMER = "\n\n_This describes past prices; it isn't investment advice._"
 
@@ -95,9 +101,11 @@ def build_prompt(
 ) -> str:
     if not context and not history:
         return message
+    # Ordered from what changes least to what changes most, so consecutive
+    # chats share as long a prefix (and as much reusable cache) as possible.
     sections = []
     if context:
-        sections.append(f"{SYSTEM_PREAMBLE}\n\n### Context\n{context}")
+        sections.append(f"### Context\n{context}")
     if history:
         lines = [f"{'User' if t['role'] == 'user' else 'Assistant'}: {t['content']}" for t in history]
         sections.append("### Conversation so far\n" + "\n".join(lines))
@@ -148,7 +156,18 @@ def fits_context(prompt: str, thinking: bool = False) -> bool:
     """Whether the prompt and a reply fit OLLAMA_NUM_CTX. Ollama silently
     drops the start of a prompt that doesn't, which is where the
     instructions and the user's data are."""
-    return len(prompt) // _CHARS_PER_TOKEN + reply_budget(thinking) <= settings.OLLAMA_NUM_CTX
+    size = len(SYSTEM_MESSAGE) + len(prompt)
+    return size // _CHARS_PER_TOKEN + reply_budget(thinking) <= settings.OLLAMA_NUM_CTX
+
+
+def wants_thinking(message: str, checked: bool) -> bool:
+    """Whether a question is worth a reasoning pass. Reasoning comes before
+    the first visible word and costs seconds per sentence on CPU, so only
+    long questions get it. Stock and filings answers (`checked`) never do:
+    the server already did the maths and fact-checks the wording."""
+    if checked or settings.OLLAMA_MODEL in _NO_THINKING:
+        return False
+    return len(message.split()) >= settings.ASSISTANT_THINK_MIN_WORDS
 
 
 def _known_tickers() -> frozenset:
@@ -182,6 +201,18 @@ async def model_health(request):
             "available_models": available_models,
         }
     )
+
+
+@csrf_exempt
+@require_POST
+async def prime_chat(request):
+    """Called when the chat page opens: reads the user's context into Ollama
+    in the background (see prime.py) so their first question starts faster."""
+    user = await sync_to_async(lambda: request.user if request.user.is_authenticated else None)()
+    if user is None:
+        return JsonResponse({"primed": False}, status=200)
+    queued = await sync_to_async(enqueue)(prime_chat_task, user.pk)
+    return JsonResponse({"primed": queued}, status=202 if queued else 200)
 
 
 def _command_response(user, intent: str, message: str):
@@ -238,19 +269,31 @@ async def chat(request):
                 intent, tickers = previous_intent, tickers or previous_tickers
                 break
     previous_question = next((t["content"] for t in reversed(history) if t["role"] == "user"), "")
-    # Filings questions may fetch from EDGAR; any other question only gets
-    # stored filings by a filer it names ("is Icahn still buying?").
-    filings = await sync_to_async(filings_for_question)(user, message, tickers, intent == SEC_FILINGS)
-    if filings and intent == GENERAL:
-        intent = SEC_FILINGS
-    analyses = [] if intent == SEC_FILINGS else await sync_to_async(stock_analyses)(user, intent, tickers)
-    context = await sync_to_async(build_context)(
-        user, intent, tickers, message, previous_question, analyses, filings
-    )
-    filings_question = intent == SEC_FILINGS and bool(filings)
-    prompt = build_prompt(message, context, history, stock_analysis=bool(analyses), filings=filings_question)
 
     async def event_stream():
+        nonlocal intent
+        # Sent before the data lookups below (EDGAR, Yahoo, the database),
+        # so the page shows progress the moment the question is sent.
+        yield f"event: status\ndata: {json.dumps({'status': 'reading'})}\n\n"
+        # Filings questions may fetch from EDGAR; any other question only gets
+        # stored filings by a filer it names ("is Icahn still buying?").
+        try:
+            filings = await sync_to_async(filings_for_question)(user, message, tickers, intent == SEC_FILINGS)
+            if filings and intent == GENERAL:
+                intent = SEC_FILINGS
+            analyses = [] if intent == SEC_FILINGS else await sync_to_async(stock_analyses)(user, intent, tickers)
+            context = await sync_to_async(build_context)(
+                user, intent, tickers, message, previous_question, analyses, filings
+            )
+        except Exception:
+            # The response has already started, so report it in the stream.
+            logger.exception("could not gather the chat's context")
+            yield f"event: error\ndata: {json.dumps({'error': 'could not read your data'})}\n\n"
+            yield "event: done\ndata: {}\n\n"
+            return
+        filings_question = intent == SEC_FILINGS and bool(filings)
+        prompt = build_prompt(message, context, history, stock_analysis=bool(analyses), filings=filings_question)
+
         yield f"event: meta\ndata: {json.dumps({'intent': intent, 'tickers': tickers})}\n\n"
         if analyses:
             # The exact figures, shown beside whatever the model writes.
@@ -258,35 +301,49 @@ async def chat(request):
 
         think_filter = ThinkTagFilter()
         url = f"{settings.OLLAMA_HOST}/api/generate"
-        thinking = settings.OLLAMA_MODEL not in _NO_THINKING
-        body = {
-            "prompt": prompt,
-            "system": REPLY_STYLE,
-            "stream": True,
-            **model_fields(num_predict=reply_budget(thinking)),
-        }
-        if thinking:
-            body["think"] = True  # reasoning models stream their thinking separately
+        thinking = wants_thinking(message, checked=bool(analyses) or filings_question)
+        if not thinking and is_r1():
+            # R1 ignores think=false; an empty reasoning block makes it
+            # answer straight away.
+            prompt_fields = r1_raw_fields(SYSTEM_MESSAGE, prompt)
+        else:
+            prompt_fields = {"prompt": prompt, "system": SYSTEM_MESSAGE}
+            if settings.OLLAMA_MODEL not in _NO_THINKING:
+                # Reasoning models stream their thinking separately.
+                prompt_fields["think"] = thinking
+        body = {**prompt_fields, "stream": True, **model_fields(num_predict=reply_budget(thinking))}
         if not fits_context(prompt, thinking):
             logger.warning("chat prompt (%d chars) may not fit OLLAMA_NUM_CTX=%d", len(prompt), settings.OLLAMA_NUM_CTX)
         error = None
         cut_off = False
         answer = []
+        thoughts = []
+        # Ollama has no separate cap for reasoning: R1 can spend the whole
+        # num_predict thinking and leave no room to answer. So its reasoning
+        # is cut at the budget and the answer requested right after it.
+        thought_cap = settings.ASSISTANT_MAX_THINKING_TOKENS if thinking and is_r1() else None
 
         try:
             # Marked as running so news summaries wait until the reply is done.
-            async with chat_in_progress(), httpx.AsyncClient(timeout=None) as client:
+            async with chat_in_progress():
+                if user is not None:
+                    # If the page is still priming this user's context, let
+                    # it finish: the question then reuses it.
+                    await wait_for_priming(user.pk)
+                client = async_client()
                 while True:
                     async with client.stream("POST", url, json=body) as response:
                         if response.status_code != 200:
                             raw = (await response.aread()).decode(errors="replace")
                             reason = _ollama_error(raw)
-                            if body.pop("think", False) and "does not support thinking" in reason:
+                            if "think" in body and "does not support thinking" in reason:
+                                del body["think"]
                                 _NO_THINKING.add(settings.OLLAMA_MODEL)
                                 body["options"]["num_predict"] = reply_budget(thinking=False)
                                 continue
                             error = f"model server returned {response.status_code}: {reason}"
                         else:
+                            over_budget = False
                             async for line in response.aiter_lines():
                                 if not line:
                                     continue
@@ -298,7 +355,15 @@ async def chat(request):
                                     # R1's reasoning, streamed separately by Ollama;
                                     # the UI shows it in a collapsible panel.
                                     yield f"event: thinking\ndata: {json.dumps({'token': data['thinking']})}\n\n"
+                                    thoughts.append(data["thinking"])
+                                    # Ollama streams about one token per chunk.
+                                    if thought_cap and not answer and len(thoughts) >= thought_cap:
+                                        over_budget = True
+                                        break
                                 visible = think_filter.feed(data.get("response", ""))
+                                if not answer:
+                                    # R1 opens with blank lines when it skips thinking.
+                                    visible = visible.lstrip()
                                 if visible:
                                     answer.append(visible)
                                     yield f"data: {json.dumps({'token': visible})}\n\n"
@@ -306,6 +371,17 @@ async def chat(request):
                                     # Hit the reply (and thinking) budget.
                                     cut_off = data.get("done_reason") == "length"
                                     break
+                            if over_budget:
+                                # Leaving the stream stops the generation; the
+                                # answer then continues from the reasoning so
+                                # far, with only it to read beyond the cache.
+                                thought_cap = None
+                                body = {
+                                    **r1_raw_fields(SYSTEM_MESSAGE, prompt, thoughts="".join(thoughts)),
+                                    "stream": True,
+                                    **model_fields(num_predict=reply_budget(thinking=False)),
+                                }
+                                continue
                     break
         except (httpx.HTTPError, json.JSONDecodeError) as exc:
             logger.warning("chat stream from Ollama failed", exc_info=True)

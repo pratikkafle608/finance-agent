@@ -175,8 +175,15 @@ OLLAMA_HOST = env("OLLAMA_HOST", default="http://ollama:11434")
 OLLAMA_MODEL = env("OLLAMA_MODEL", default="deepseek-r1:1.5b")
 OLLAMA_NUM_PARALLEL = env.int("OLLAMA_NUM_PARALLEL", default=1)
 # One context window for every request: Ollama reloads the model when it
-# changes. 8192 tokens fits a full 300-row transaction context plus a reply.
-OLLAMA_NUM_CTX = env.int("OLLAMA_NUM_CTX", default=8192)
+# changes. 4096 tokens fits the largest real prompt (~2k tokens) plus a reply
+# and a short reasoning pass; a smaller window means less memory per slot and
+# less prompt to scan.
+OLLAMA_NUM_CTX = env.int("OLLAMA_NUM_CTX", default=4096)
+# CPU threads Ollama runs the model on; 0 lets Ollama pick (one per physical
+# core). Part of the load settings, so every request sends the same value.
+OLLAMA_NUM_THREAD = env.int("OLLAMA_NUM_THREAD", default=0)
+# Keep the model's weights pinned in RAM so an idle model isn't paged out.
+OLLAMA_USE_MLOCK = env.bool("OLLAMA_USE_MLOCK", default=True)
 # Seconds Ollama keeps the model loaded after a request; negative = forever.
 OLLAMA_KEEP_ALIVE = env.int("OLLAMA_KEEP_ALIVE", default=-1)
 # Users with at most this many transactions get every row in the assistant's
@@ -188,7 +195,10 @@ ASSISTANT_FULL_DATA_ROWS = env.int("ASSISTANT_FULL_DATA_ROWS", default=40)
 ASSISTANT_MAX_REPLY_TOKENS = env.int("ASSISTANT_MAX_REPLY_TOKENS", default=300)
 # Extra tokens a reasoning model (R1) may spend thinking before it answers;
 # Ollama counts them against the same limit as the reply.
-ASSISTANT_MAX_THINKING_TOKENS = env.int("ASSISTANT_MAX_THINKING_TOKENS", default=1024)
+ASSISTANT_MAX_THINKING_TOKENS = env.int("ASSISTANT_MAX_THINKING_TOKENS", default=256)
+# Only questions at least this many words long get a reasoning pass; short
+# ones are answered straight away, so their first words appear in seconds.
+ASSISTANT_THINK_MIN_WORDS = env.int("ASSISTANT_THINK_MIN_WORDS", default=20)
 
 # Email (signup verification codes). The console backend only prints
 # messages to the backend log; point these at an SMTP server to send them.

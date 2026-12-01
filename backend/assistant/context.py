@@ -12,7 +12,7 @@ from market.services.analysis import analysis_flags, analyze_ticker, describe_an
 from market.services.ingest import get_or_create_symbol, ingest_symbol, refresh_quote
 from market.tasks import enqueue, summarize_news_task
 
-from .finance_data import build_finance_context
+from .finance_data import finance_sections
 from .intent import FINANCIAL_ADVICE, MARKET, SEC_FILINGS
 
 logger = logging.getLogger(__name__)
@@ -187,6 +187,16 @@ def analysis_section(analyses) -> str:
     )
 
 
+def _stable_sections(user, finance_stable: str) -> str:
+    return "\n\n".join([_account_balances(user), finance_stable, _budget_status(user), _savings_goals(user)])
+
+
+def stable_context(user) -> str:
+    """The opening of every signed-in finance question's context: the same
+    whatever is asked, until the user's data changes."""
+    return _stable_sections(user, finance_sections(user)[0])
+
+
 def build_context(
     user, intent: str, tickers=(), question: str = "", previous_question: str = "", analyses=(), filings=()
 ) -> str:
@@ -217,12 +227,13 @@ def build_context(
         # crowd the analysis for the small model. Advice questions keep it.
         return "\n\n".join([_account_balances(user), _market_snapshot(user, tickers), analysis_section(analyses)])
 
-    sections = [
-        _account_balances(user),
-        build_finance_context(user, question, previous_question),
-        _budget_status(user),
-        _savings_goals(user),
-    ]
+    stable, specific = finance_sections(user, question, previous_question)
+    # What every question shares comes first and the rows this question is
+    # about last, so consecutive questions start with the same text and
+    # Ollama reuses the part it has already read (see stable_context).
+    sections = [_stable_sections(user, stable)]
+    if specific:
+        sections.append(specific)
     if intent in (MARKET, FINANCIAL_ADVICE) or tickers:
         sections.append(_market_snapshot(user, tickers))
     if analyses:

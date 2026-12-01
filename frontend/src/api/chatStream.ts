@@ -69,6 +69,13 @@ function parseBlock(block: string): ChatEvent | null {
   }
 }
 
+/** Asks the backend to read the user's data into the model ahead of the first question. */
+export function primeChat(): void {
+  fetch("/api/chat/prime/", { method: "POST", credentials: "same-origin", headers: requestHeaders("POST", true) }).catch(
+    () => undefined,
+  );
+}
+
 /** POSTs a question and reports each streamed event until the stream ends. */
 export async function streamChat(
   message: string,

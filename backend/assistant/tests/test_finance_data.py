@@ -6,7 +6,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 
 from accounts.models import Account
 from assistant.finance_data import build_finance_context, load_transactions, parse_period, parse_question, recurring_charges
-from assistant.views import fits_context
+from assistant.views import SYSTEM_MESSAGE, fits_context
 from budget.models import Category, Transaction
 
 TODAY = date(2026, 9, 30)
@@ -129,14 +129,17 @@ class FinanceDataTests(TestCase):
 
 
 class FitsContextTests(SimpleTestCase):
-    @override_settings(OLLAMA_NUM_CTX=8192, ASSISTANT_MAX_REPLY_TOKENS=300)
+    # The system message is part of every prompt, so it takes room too.
+    @override_settings(OLLAMA_NUM_CTX=4096, ASSISTANT_MAX_REPLY_TOKENS=300)
     def test_prompt_plus_reply_must_fit_the_window(self):
-        # (8192 - 300) tokens at about 3 characters each.
-        self.assertTrue(fits_context("x" * 23000))
-        self.assertFalse(fits_context("x" * 24000))
+        # (4096 - 300) tokens at about 3 characters each.
+        room = 3796 * 3 - len(SYSTEM_MESSAGE)
+        self.assertTrue(fits_context("x" * room))
+        self.assertFalse(fits_context("x" * (room + 3)))
 
-    @override_settings(OLLAMA_NUM_CTX=8192, ASSISTANT_MAX_REPLY_TOKENS=300, ASSISTANT_MAX_THINKING_TOKENS=1024)
+    @override_settings(OLLAMA_NUM_CTX=4096, ASSISTANT_MAX_REPLY_TOKENS=300, ASSISTANT_MAX_THINKING_TOKENS=384)
     def test_thinking_needs_room_too(self):
-        # (8192 - 300 - 1024) tokens at about 3 characters each.
-        self.assertTrue(fits_context("x" * 20000, thinking=True))
-        self.assertFalse(fits_context("x" * 21000, thinking=True))
+        # (4096 - 300 - 384) tokens at about 3 characters each.
+        room = 3412 * 3 - len(SYSTEM_MESSAGE)
+        self.assertTrue(fits_context("x" * room, thinking=True))
+        self.assertFalse(fits_context("x" * (room + 3), thinking=True))

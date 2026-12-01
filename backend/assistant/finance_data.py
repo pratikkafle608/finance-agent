@@ -474,26 +474,37 @@ def _matching_section(df: pd.DataFrame, found: QuestionFilter, include_rows: boo
     return "\n".join(lines)
 
 
-def build_finance_context(user, question: str, previous_question: str = "", today: date | None = None) -> str:
-    """Everything the assistant needs to answer a question about the user's
-    own money from their imported data."""
+def finance_sections(user, question: str = "", previous_question: str = "", today: date | None = None):
+    """The finance context in two parts: what is the same for every question
+    (totals, and every row for small histories) and what depends on this
+    question. The model reads them in that order, so Ollama can reuse the
+    already-processed first part from the user's previous question."""
     df = load_transactions(user)
     if df.empty:
-        return "The user has not imported or entered any transactions yet."
+        return "The user has not imported or entered any transactions yet.", ""
     today = today or date.today()
+
+    full_dump = len(df) <= settings.ASSISTANT_FULL_DATA_ROWS
+    stable = [overview(df)]
+    if full_dump:
+        stable.append(f"All {len(df)} transactions:\n" + _rows_table(df))
 
     found = parse_question(question, df, today)
     if previous_question and found.start is None and not found.terms:
         # A follow-up ("and dining?") keeps the previous question's period.
         found.start, found.end, found.period = parse_period(normalize_text(previous_question), today)
 
-    full_dump = len(df) <= settings.ASSISTANT_FULL_DATA_ROWS
-    sections = [overview(df)]
     if not found.is_empty:
-        # With every row already included below, list only the totals here.
-        sections.append(_matching_section(df, found, include_rows=not full_dump))
-    if full_dump:
-        sections.append(f"All {len(df)} transactions:\n" + _rows_table(df))
-    elif found.is_empty:
-        sections.append(f"Most recent {RECENT_ROWS} transactions:\n" + _rows_table(df.tail(RECENT_ROWS)))
-    return "\n\n".join(sections)
+        # With every row already included above, list only the totals here.
+        specific = _matching_section(df, found, include_rows=not full_dump)
+    elif not full_dump:
+        specific = f"Most recent {RECENT_ROWS} transactions:\n" + _rows_table(df.tail(RECENT_ROWS))
+    else:
+        specific = ""
+    return "\n\n".join(stable), specific
+
+
+def build_finance_context(user, question: str, previous_question: str = "", today: date | None = None) -> str:
+    """Everything the assistant needs to answer a question about the user's
+    own money from their imported data."""
+    return "\n\n".join(part for part in finance_sections(user, question, previous_question, today) if part)

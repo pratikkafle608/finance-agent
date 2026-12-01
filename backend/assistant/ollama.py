@@ -1,12 +1,16 @@
-"""Request fields every Ollama call shares, so one loaded model serves them all.
+"""Request fields and the HTTP client every Ollama call shares, so one loaded
+model serves them all.
 
-Ollama reloads the model whenever a request asks for a different context
-size, and on CPU a reload takes as long as a reply. Chat, news summaries and
-the warm-up therefore all ask for the same window, and keep_alive keeps the
-model in memory between requests instead of unloading it after 5 minutes.
+Ollama reloads the model whenever a request asks for different runner
+settings (context size, thread count, memory locking), and on CPU a reload
+takes as long as a reply. Chat, news summaries and the warm-up therefore all
+send the same settings, and keep_alive keeps the model in memory between
+requests instead of unloading it after 5 minutes.
 """
 
+import asyncio
 import logging
+import weakref
 
 import httpx
 from django.conf import settings
@@ -14,12 +18,65 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 
+def runner_options() -> dict:
+    """Options that decide how the model is loaded; every request must send
+    the same ones or Ollama reloads it."""
+    options = {"num_ctx": settings.OLLAMA_NUM_CTX}
+    if settings.OLLAMA_NUM_THREAD > 0:
+        options["num_thread"] = settings.OLLAMA_NUM_THREAD
+    if settings.OLLAMA_USE_MLOCK:
+        # Pins the weights in RAM so an idle model isn't paged out and the
+        # next chat doesn't wait on the disk.
+        options["use_mlock"] = True
+    return options
+
+
 def model_fields(**options) -> dict:
     return {
         "model": settings.OLLAMA_MODEL,
         "keep_alive": settings.OLLAMA_KEEP_ALIVE,
-        "options": {"num_ctx": settings.OLLAMA_NUM_CTX, **options},
+        "options": {**runner_options(), **options},
     }
+
+
+# One client per event loop (uvicorn runs one per worker), so chats reuse an
+# open connection to Ollama instead of reconnecting for every message.
+_clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient]" = weakref.WeakKeyDictionary()
+
+
+def async_client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    client = _clients.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(timeout=None, limits=httpx.Limits(keepalive_expiry=300))
+        _clients[loop] = client
+    return client
+
+
+# DeepSeek-R1's chat markers, as its template writes them.
+R1_USER = "<｜User｜>"
+R1_ASSISTANT = "<｜Assistant｜>"
+# An empty reasoning block: R1 continues straight with the answer.
+R1_SKIP_THINKING = "<think>\n\n</think>\n\n"
+
+
+def is_r1() -> bool:
+    """DeepSeek-R1 always reasons first: its template ignores Ollama's
+    think=false, and the reasoning then arrives as hidden <think> text."""
+    return "deepseek-r1" in settings.OLLAMA_MODEL.lower()
+
+
+def r1_raw_fields(system: str, prompt: str, answer: bool = True, thoughts: str = "") -> dict:
+    """A raw request laid out exactly as R1's template would, so it shares
+    Ollama's cache with templated requests. With `answer`, the reply opens
+    with a closed reasoning block (empty, or the `thoughts` it already had)
+    and R1 goes straight to the answer; without, it stops after the user's
+    text (for priming the cache)."""
+    text = f"{system}{R1_USER}{prompt}"
+    if answer:
+        reasoning = f"<think>\n{thoughts.strip()}\n</think>\n\n" if thoughts.strip() else R1_SKIP_THINKING
+        text += f"{R1_ASSISTANT}{reasoning}"
+    return {"prompt": text, "raw": True}
 
 
 def warm_up() -> bool:

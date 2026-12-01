@@ -4,6 +4,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ArrowUp, Brain, ChartLine, ChartPie, ChevronDown, Square, Target, TriangleAlert, Wallet } from "lucide-react";
 import { useChat, type ChatMessage } from "../state/chat";
+import { primeChat } from "../api/chatStream";
 import { useAuth } from "../state/auth";
 import { INTENT_LABELS } from "../lib/format";
 import { BrandMark } from "../components/Layout";
@@ -23,7 +24,11 @@ function ThinkingPanel({ message }: { message: ChatMessage }) {
     <details className="thinking">
       <summary>
         {active ? <span className="pulse-dot" aria-hidden /> : <Brain size={14} />}
-        {active ? "Reasoning over your data…" : `Thought for ${seconds ?? "a few"} seconds`}
+        {active
+          ? message.thinking
+            ? "Reasoning over your data…"
+            : "Reading your data…"
+          : `Thought for ${seconds ?? "a few"} seconds`}
         {message.thinking && <ChevronDown size={14} />}
       </summary>
       {message.thinking && <div className="thinking-body">{message.thinking}</div>}
@@ -105,6 +110,7 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
 export default function ChatPage() {
   const { messages, streaming, send, stop } = useChat();
   const { user } = useAuth();
+  const userId = user?.id;
   const [draft, setDraft] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -136,6 +142,12 @@ export default function ChatPage() {
   }, [draft]);
 
   useEffect(() => textareaRef.current?.focus(), []);
+
+  // Has the backend read this user's data into the model while they type,
+  // so the first answer starts sooner. Best-effort: failures don't matter.
+  useEffect(() => {
+    if (userId !== undefined) primeChat();
+  }, [userId]);
 
   const submit = (text = draft) => {
     if (!text.trim() || streaming) return;

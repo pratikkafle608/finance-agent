@@ -54,13 +54,26 @@ export function ChatProvider({ userId, children }: { userId: number; children: R
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
 
+  // Saved at most once a second while an answer streams in (serializing the
+  // whole chat on every frame would slow the typing), and right away otherwise.
+  const lastSaved = useRef(0);
   useEffect(() => {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(messages));
-    } catch {
-      /* storage full or blocked: the chat still works for this session */
+    const save = () => {
+      lastSaved.current = Date.now();
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(messagesRef.current));
+      } catch {
+        /* storage full or blocked: the chat still works for this session */
+      }
+    };
+    const wait = streaming ? 1000 - (Date.now() - lastSaved.current) : 0;
+    if (wait <= 0) {
+      save();
+      return;
     }
-  }, [messages, storageKey]);
+    const timer = setTimeout(save, wait);
+    return () => clearTimeout(timer);
+  }, [messages, storageKey, streaming]);
 
   const patch = useCallback((id: string, update: (m: ChatMessage) => ChatMessage) => {
     setMessages((all) => all.map((m) => (m.id === id ? update(m) : m)));
@@ -88,10 +101,32 @@ export function ChatProvider({ userId, children }: { userId: number; children: R
       const started = performance.now();
       let answerStarted = false;
 
+      // Tokens arrive faster than the screen redraws; render them in one
+      // batch per frame instead of re-rendering the chat for every token.
+      let pendingText = "";
+      let pendingThinking = "";
+      let frame: number | null = null;
+      const flush = () => {
+        frame = null;
+        if (!pendingText && !pendingThinking) return;
+        const text = pendingText;
+        const thinking = pendingThinking;
+        pendingText = pendingThinking = "";
+        patch(replyId, (m) => ({ ...m, content: m.content + text, thinking: (m.thinking ?? "") + thinking }));
+      };
+      const schedule = () => {
+        if (frame === null) frame = requestAnimationFrame(flush);
+      };
+      const flushNow = () => {
+        if (frame !== null) cancelAnimationFrame(frame);
+        flush();
+      };
+
       streamChat(
         question,
         history,
         (event) => {
+          if (event.type !== "token" && event.type !== "thinking") flushNow();
           switch (event.type) {
             case "meta":
               patch(replyId, (m) => ({ ...m, intent: event.intent, tickers: event.tickers }));
@@ -103,15 +138,20 @@ export function ChatProvider({ userId, children }: { userId: number; children: R
               patch(replyId, (m) => ({ ...m, content: event.content, corrected: event.problems }));
               break;
             case "thinking":
-              patch(replyId, (m) => ({ ...m, thinking: (m.thinking ?? "") + event.token }));
+              pendingThinking += event.token;
+              schedule();
               break;
             case "token":
+              pendingText += event.token;
               if (!answerStarted) {
+                // The first words show at once, not a frame later.
                 answerStarted = true;
                 const elapsed = performance.now() - started;
+                flushNow();
                 patch(replyId, (m) => ({ ...m, status: "answering", thinkingMs: elapsed }));
+              } else {
+                schedule();
               }
-              patch(replyId, (m) => ({ ...m, content: m.content + event.token }));
               break;
             case "error":
               patch(replyId, (m) => ({ ...m, error: event.error }));
@@ -124,6 +164,7 @@ export function ChatProvider({ userId, children }: { userId: number; children: R
         abort.signal,
       )
         .catch((error: unknown) => {
+          flushNow();
           const aborted = error instanceof DOMException && error.name === "AbortError";
           patch(replyId, (m) => ({
             ...m,
@@ -132,6 +173,7 @@ export function ChatProvider({ userId, children }: { userId: number; children: R
           }));
         })
         .finally(() => {
+          flushNow();
           controller.current = null;
           setStreaming(false);
         });
