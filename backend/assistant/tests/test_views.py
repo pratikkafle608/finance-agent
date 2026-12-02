@@ -163,45 +163,30 @@ class ChatViewTests(TestCase):
     @override_settings(
         OLLAMA_MODEL="deepseek-r1:1.5b",
         ASSISTANT_THINK_MIN_WORDS=3,
-        ASSISTANT_MAX_THINKING_TOKENS=256,
+        ASSISTANT_MAX_THINKING_TOKENS=1024,
         ASSISTANT_MAX_REPLY_TOKENS=300,
     )
-    async def test_r1_reasons_within_its_budget_then_answers_from_that_reasoning(self):
+    async def test_long_question_to_r1_keeps_the_original_reasoning_path(self):
         def handler(request):
-            body = json.loads(request.content)
-            self.captured.append(body)
-            text = "Dining grew. Cut it." if len(self.captured) == 1 else "Cut dining."
-            lines = [json.dumps({"response": text, "done": False}), json.dumps({"response": "", "done": True})]
+            self.captured.append(json.loads(request.content))
+            lines = [
+                json.dumps({"response": "", "thinking": "Dining grew.", "done": False}),
+                json.dumps({"response": "Cut dining.", "done": False}),
+                json.dumps({"response": "", "done": True}),
+            ]
             return httpx.Response(200, content="\n".join(lines).encode())
 
         with mock.patch("assistant.views._NO_THINKING", set()), fake_ollama(handler):
             _, events = await self.chat({"message": "how should I save more"})
-        self.assertEqual("".join(d["token"] for e, d in events if e == "thinking"), "Dining grew. Cut it.")
+        self.assertEqual("".join(d["token"] for e, d in events if e == "thinking"), "Dining grew.")
         self.assertEqual("".join(d["token"] for e, d in events if e == "message"), "Cut dining.")
-        reasoning, answer = self.captured
-        # Reasoning is its own request, ending at </think> or the budget, so
-        # it finishes normally (no cancelled request) in the slot it used.
-        self.assertIs(reasoning["raw"], True)
-        self.assertTrue(reasoning["prompt"].endswith(f"how should I save more{R1_ASSISTANT}<think>\n"))
-        self.assertEqual(reasoning["options"]["num_predict"], 256)
-        self.assertEqual(reasoning["options"]["stop"], ["</think>"])
-        # The answer continues from exactly that text, so it's still cached.
-        self.assertEqual(
-            answer["prompt"], reasoning["prompt"] + "Dining grew. Cut it.\n</think>\n\n"
-        )
-        self.assertEqual(answer["options"]["num_predict"], 300)
-        self.assertNotIn("stop", answer["options"])
-
-    @override_settings(OLLAMA_MODEL="deepseek-r1:1.5b", ASSISTANT_THINK_MIN_WORDS=3)
-    async def test_r1_reasoning_failure_is_reported_without_asking_for_an_answer(self):
-        def handler(request):
-            self.captured.append(json.loads(request.content))
-            return httpx.Response(200, content=json.dumps({"error": "out of memory"}).encode())
-
-        with mock.patch("assistant.views._NO_THINKING", set()), fake_ollama(handler):
-            _, events = await self.chat({"message": "how should I save more"})
-        self.assertEqual(len(self.captured), 1)
-        self.assertEqual(events[-2:], [("error", {"error": "out of memory"}), ("done", {})])
+        (body,) = self.captured
+        # Templated, think=True, one request, reasoning and reply sharing num_predict.
+        self.assertIs(body["think"], True)
+        self.assertEqual(body["system"], SYSTEM_MESSAGE)
+        self.assertEqual(body["prompt"], "how should I save more")
+        self.assertNotIn("raw", body)
+        self.assertEqual(body["options"]["num_predict"], 1324)
 
     @override_settings(OLLAMA_MODEL="qwen3:4b")
     async def test_short_question_to_other_reasoning_models_sends_think_false(self):

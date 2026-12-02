@@ -54,8 +54,6 @@ R1_USER = "<｜User｜>"
 R1_ASSISTANT = "<｜Assistant｜>"
 # An empty reasoning block: R1 continues straight with the answer.
 R1_SKIP_THINKING = "<think>\n\n</think>\n\n"
-# How R1's template opens a reply it should reason in.
-R1_OPEN_THINKING = "<think>\n"
 
 
 def is_r1() -> bool:
@@ -64,23 +62,13 @@ def is_r1() -> bool:
     return "deepseek-r1" in settings.OLLAMA_MODEL.lower()
 
 
-def r1_raw_fields(
-    system: str, prompt: str, answer: bool = True, thoughts: str = "", reasoning: bool = False
-) -> dict:
+def r1_raw_fields(system: str, prompt: str, answer: bool = True) -> dict:
     """A raw request laid out exactly as R1's template would, so it shares
-    Ollama's cache with templated requests. By default the reply opens with
-    a closed reasoning block - empty, or the `thoughts` R1 already wrote -
-    and R1 goes straight to the answer. With `reasoning`, the block is left
-    open for R1 to reason in; without `answer`, the text stops after the
-    user's part (for priming the cache)."""
+    Ollama's cache with templated requests. With `answer`, the reply opens
+    with an empty reasoning block and R1 starts answering at once; without,
+    it stops after the user's text (for priming the cache)."""
     text = f"{system}{R1_USER}{prompt}"
-    if reasoning:
-        text += f"{R1_ASSISTANT}{R1_OPEN_THINKING}"
-    elif answer and thoughts.strip():
-        # Exactly the text R1 generated, so its tokens are still cached.
-        newline = "" if thoughts.endswith("\n") else "\n"
-        text += f"{R1_ASSISTANT}{R1_OPEN_THINKING}{thoughts}{newline}</think>\n\n"
-    elif answer:
+    if answer:
         text += f"{R1_ASSISTANT}{R1_SKIP_THINKING}"
     return {"prompt": text, "raw": True}
 

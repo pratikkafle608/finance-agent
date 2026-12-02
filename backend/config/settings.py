@@ -193,7 +193,7 @@ ASSISTANT_FULL_DATA_ROWS = env.int("ASSISTANT_FULL_DATA_ROWS", default=40)
 ASSISTANT_MAX_REPLY_TOKENS = env.int("ASSISTANT_MAX_REPLY_TOKENS", default=300)
 # Extra tokens a reasoning model (R1) may spend thinking before it answers;
 # Ollama counts them against the same limit as the reply.
-ASSISTANT_MAX_THINKING_TOKENS = env.int("ASSISTANT_MAX_THINKING_TOKENS", default=256)
+ASSISTANT_MAX_THINKING_TOKENS = env.int("ASSISTANT_MAX_THINKING_TOKENS", default=1024)
 # Only questions at least this many words long get a reasoning pass; short
 # ones are answered straight away, so their first words appear in seconds.
 ASSISTANT_THINK_MIN_WORDS = env.int("ASSISTANT_THINK_MIN_WORDS", default=20)

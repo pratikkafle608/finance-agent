@@ -302,34 +302,24 @@ async def chat(request):
         think_filter = ThinkTagFilter()
         url = f"{settings.OLLAMA_HOST}/api/generate"
         thinking = wants_thinking(message, checked=bool(analyses) or filings_question)
-        # R1 gets raw requests (see ollama.r1_raw_fields): its template
-        # ignores think=false, and Ollama has no separate cap for reasoning,
-        # so R1 could spend the whole budget thinking and leave no room to
-        # answer. Its reasoning, when wanted, is a request of its own that
-        # stops at </think> or the budget - ending normally, in the same
-        # Ollama slot - and the answer follows it, reading only "</think>"
-        # beyond the cache. Without reasoning, the answer starts at once.
-        r1_reasoning = thinking and is_r1()
-        if r1_reasoning:
-            prompt_fields = r1_raw_fields(SYSTEM_MESSAGE, prompt, reasoning=True)
-        elif is_r1():
+        if not thinking and is_r1():
+            # Short questions: R1's template ignores think=false, so the
+            # request is laid out raw with an empty reasoning block and R1
+            # answers at once (see ollama.r1_raw_fields).
             prompt_fields = r1_raw_fields(SYSTEM_MESSAGE, prompt)
         else:
+            # Long questions keep the original path: Ollama's template with
+            # think=True, reasoning streamed separately, sharing num_predict
+            # with the reply.
             prompt_fields = {"prompt": prompt, "system": SYSTEM_MESSAGE}
             if settings.OLLAMA_MODEL not in _NO_THINKING:
-                # Reasoning models stream their thinking separately.
                 prompt_fields["think"] = thinking
-        if r1_reasoning:
-            options = model_fields(num_predict=settings.ASSISTANT_MAX_THINKING_TOKENS, stop=["</think>"])
-        else:
-            options = model_fields(num_predict=reply_budget(thinking))
-        body = {**prompt_fields, "stream": True, **options}
+        body = {**prompt_fields, "stream": True, **model_fields(num_predict=reply_budget(thinking))}
         if not fits_context(prompt, thinking):
             logger.warning("chat prompt (%d chars) may not fit OLLAMA_NUM_CTX=%d", len(prompt), settings.OLLAMA_NUM_CTX)
         error = None
         cut_off = False
         answer = []
-        thoughts = []
 
         try:
             # Marked as running so news summaries wait until the reply is done.
@@ -358,14 +348,11 @@ async def chat(request):
                                 if "error" in data:
                                     error = str(data["error"])
                                     break
-                                reasoning = data.get("thinking") or (data.get("response", "") if r1_reasoning else "")
-                                if reasoning:
-                                    # The model's reasoning (Ollama's thinking field, or
-                                    # R1's raw reasoning request); the UI shows it in a
-                                    # collapsible panel.
-                                    thoughts.append(reasoning)
-                                    yield f"event: thinking\ndata: {json.dumps({'token': reasoning})}\n\n"
-                                visible = "" if r1_reasoning else think_filter.feed(data.get("response", ""))
+                                if data.get("thinking"):
+                                    # The model's reasoning, streamed separately by
+                                    # Ollama; the UI shows it in a collapsible panel.
+                                    yield f"event: thinking\ndata: {json.dumps({'token': data['thinking']})}\n\n"
+                                visible = think_filter.feed(data.get("response", ""))
                                 if not answer:
                                     # R1 opens with blank lines when it skips thinking.
                                     visible = visible.lstrip()
@@ -374,17 +361,8 @@ async def chat(request):
                                     yield f"data: {json.dumps({'token': visible})}\n\n"
                                 if data.get("done"):
                                     # Hit the reply (and thinking) budget.
-                                    cut_off = data.get("done_reason") == "length" and not r1_reasoning
+                                    cut_off = data.get("done_reason") == "length"
                                     break
-                            if r1_reasoning and error is None:
-                                # Reasoning done (or out of budget): now the answer.
-                                r1_reasoning = False
-                                body = {
-                                    **r1_raw_fields(SYSTEM_MESSAGE, prompt, thoughts="".join(thoughts)),
-                                    "stream": True,
-                                    **model_fields(num_predict=reply_budget(thinking=False)),
-                                }
-                                continue
                     break
         except (httpx.HTTPError, json.JSONDecodeError) as exc:
             logger.warning("chat stream from Ollama failed", exc_info=True)
