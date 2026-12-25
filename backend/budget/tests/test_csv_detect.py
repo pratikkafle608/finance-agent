@@ -20,6 +20,11 @@ class ParseAmountTests(SimpleTestCase):
             "1 234.56 USD": Decimal("1234.56"),
             "+20": Decimal("20"),
             "1,500": Decimal("1500"),
+            "\u22121500": Decimal("-1500"),
+            "-1,50,000": Decimal("-150000"),
+            "1500 dollars": Decimal("1500"),
+            "US$20": Decimal("20"),
+            "1\u202f234,50 \u20ac": Decimal("1234.50"),
         }
         for raw, expected in cases.items():
             with self.subTest(raw=raw):
@@ -81,3 +86,8 @@ class HeaderRoleTests(SimpleTestCase):
         self.assertEqual(header_roles("Amount (USD)"), {"amount": 3})
         self.assertEqual(header_roles("Payee"), {"description": 2, "merchant": 3})
         self.assertEqual(header_roles("Category"), {})
+        self.assertEqual(header_roles("Cost"), {"cost": 3})
+        self.assertEqual(header_roles("TotalCost"), {"cost": 4})
+        self.assertEqual(header_roles("Overhead"), {"cost": 2, "description": 2})
+        self.assertEqual(header_roles("Income"), {"credit": 3})
+        self.assertEqual(header_roles("Transaction ID"), {"other": 1})
