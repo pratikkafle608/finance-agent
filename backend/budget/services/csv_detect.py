@@ -30,6 +30,7 @@ DATE_FORMATS = [
     "%d %b %Y", "%d-%b-%Y", "%d-%b-%y", "%d %b %y", "%d %B %Y", "%d-%B-%Y", "%d %B, %Y",
     "%b %d %Y", "%b %d, %Y", "%B %d %Y", "%B %d, %Y", "%b-%d-%Y",
     "%a %d %b %Y", "%a, %d %b %Y", "%a %b %d %Y",
+    "%b %Y", "%B %Y", "%b-%Y", "%B-%Y", "%Y-%m", "%m/%Y",  # a whole month: its first day
 ]  # fmt: skip
 
 _DATE_WORDS = {
@@ -40,27 +41,55 @@ _TIME_RE = re.compile(
     r"(?<![\d:])(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?(?:\s*([ap])\.?m\.?)?(?![\d:])", re.IGNORECASE
 )
 _TZ_RE = re.compile(r"^\s*(?:Z|UTC|GMT|[+-]\d{2}:?\d{2})", re.IGNORECASE)
-_CURRENCY_RE = re.compile(r"[$€£¥₹₩₽₺₪฿]|(?<![A-Za-z])(?:USD|EUR|GBP|CAD|AUD|NZD|INR|NPR|JPY|CHF|MXN|Rs)(?![A-Za-z])\.?", re.IGNORECASE)
+_CURRENCY_RE = re.compile(
+    r"(?:US|CA|AU|NZ|HK|[CAR])?\$|[€£¥₹₩₽₺₪฿]"
+    r"|(?<![A-Za-z])(?:USD|EUR|GBP|CAD|AUD|NZD|INR|NPR|JPY|CNY|CHF|MXN|SEK|NOK|DKK|PLN|BRL|SGD|HKD|ZAR|AED"
+    r"|dollars?|euros?|pounds?|rupees?|Rs)(?![A-Za-z])\.?",
+    re.IGNORECASE,
+)
+# Excel stores dates as days since 1899-12-30; this range is 1982 to 2064.
+_EXCEL_EPOCH = date(1899, 12, 30)
+_EXCEL_SERIAL_RE = re.compile(r"[3-5]\d{4}(?:\.\d+)?")
 
 # "Payment" is deliberately absent: it's money in on a card statement but
 # money out on a checking account.
 _NEGATIVE_INDICATORS = {
     "debit", "dr", "d", "withdrawal", "out", "outflow", "expense", "sent", "paid", "purchase", "sale", "fee",
-    "interest", "interest charge",
+    "interest", "interest charge", "expenses", "cost", "overhead", "charge", "money out", "paid out",
 }  # fmt: skip
 _POSITIVE_INDICATORS = {
     "credit", "cr", "c", "deposit", "in", "inflow", "income", "received", "refund", "return", "rewards credit",
-    "cash back", "cashback",
+    "cash back", "cashback", "revenue", "earnings", "money in", "paid in",
 }  # fmt: skip
 
-_HEADER_DATE = {"date", "datetime", "timestamp", "posted", "booked", "day"}
+_HEADER_DATE = {"date", "datetime", "timestamp", "posted", "booked", "day", "month", "when"}
 _HEADER_PRIMARY_DATE = {"transaction", "trans", "txn", "trade", "purchase", "booking", "started", "activity"}
-_HEADER_DESCRIPTION = {"description", "desc", "details", "detail", "narrative", "narration", "particulars"}
+_HEADER_DESCRIPTION = {"description", "desc", "details", "detail", "narrative", "narration", "particulars", "item", "items", "product", "service", "title", "what"}
 _HEADER_PARTY = {"payee", "merchant", "name", "counterparty", "beneficiary", "vendor", "recipient", "store"}
 _HEADER_NOTE = {"memo", "remarks", "remark", "notes", "note", "reference", "info", "text", "purpose"}
-_HEADER_AMOUNT = {"amount", "amt", "value", "sum"}
+_HEADER_AMOUNT = {"amount", "amt", "value", "sum", "total", "gross", "net"}
+# Words for money spent. A column headed "Expense" or "Overhead" may hold
+# either the price or the name of the thing bought; its cells settle which.
+_HEADER_EXPENSE = {"cost", "costs", "expense", "expenses", "expenditure", "expenditures", "overhead", "overheads"}
+_HEADER_EXPENSE_LABEL = _HEADER_EXPENSE - {"cost", "costs"} | {"bill", "bills", "purchase", "purchases"}
+_HEADER_COST = _HEADER_EXPENSE | {
+    "price", "spend", "spending", "charge", "charges", "bill", "bills", "paid", "fee", "fees", "tax", "vat", "gst",
+}  # fmt: skip
+# Only part of what was paid, or not what was paid: used when nothing better exists.
+_HEADER_PARTIAL = {
+    "unit", "each", "per", "fee", "fees", "tax", "vat", "gst", "original", "foreign", "subtotal", "estimated",
+    "budget", "budgeted", "planned", "discount",
+}  # fmt: skip
+_HEADER_PER_UNIT = {"unit", "each", "per"}
+_HEADER_QUANTITY = {"quantity", "qty"}
+# Numbers that are never money, and labels that never name the transaction.
+_HEADER_OTHER = {
+    "id", "no", "number", "num", "ref", "code", "zip", "account", "card", "check", "cheque", "count", "center",
+    "centre", "rate", "percent", "year", "method", "mode", "status", "by",
+}  # fmt: skip
+_HEADER_GROUPING = {"category", "categories", "department", "project", "group", "class"}
 _HEADER_DEBIT = {"debit", "debits", "withdrawal", "withdrawals", "withdrawn", "outflow", "outgoing", "out", "spent", "dr"}
-_HEADER_CREDIT = {"credit", "credits", "deposit", "deposits", "inflow", "incoming", "in", "received", "cr"}
+_HEADER_CREDIT = {"credit", "credits", "deposit", "deposits", "inflow", "incoming", "in", "received", "cr", "income", "revenue", "earnings"}
 _HEADER_INDICATOR = {"type", "indicator", "direction", "sign"}
 
 
@@ -122,6 +151,13 @@ def parse_date(raw: str, formats=DATE_FORMATS) -> date | None:
     return None
 
 
+def parse_excel_date(raw: str) -> date | None:
+    """A date Excel wrote as its serial number ("46266" is 2026-09-01)."""
+    if not _EXCEL_SERIAL_RE.fullmatch(raw.strip()):
+        return None
+    return _EXCEL_EPOCH + timedelta(days=int(float(raw)))
+
+
 def parse_time(raw: str) -> time | None:
     return split_datetime(raw)[1]
 
@@ -167,7 +203,8 @@ def uses_decimal_comma(values: list[str]) -> bool:
 def parse_amount(raw: str, decimal_comma: bool = False) -> Decimal | None:
     """Parses '$1,234.56', '(4.50)', '4.50-', '-€4,50', '12.00 DR', '1.234,56'.
     Returns None when the cell isn't a number."""
-    text = _CURRENCY_RE.sub("", raw).replace(" ", "").replace(" ", "").replace("'", "")
+    text = re.sub(r"[\s'\u2019]", "", _CURRENCY_RE.sub("", raw))
+    text = re.sub(r"[\u2212\u2013\u2014]", "-", text).removesuffix("/-")
     if not text:
         return None
     negative = False
@@ -189,7 +226,7 @@ def parse_amount(raw: str, decimal_comma: bool = False) -> Decimal | None:
     elif "," in text and "." in text:
         text = text.replace(".", "").replace(",", ".") if text.rfind(",") > text.rfind(".") else text.replace(",", "")
     elif "," in text:
-        is_thousands = re.fullmatch(r"\d{1,3}(,\d{3})+", text)
+        is_thousands = re.fullmatch(r"\d{1,3}(,\d{2,3})*,\d{3}", text)  # 1,234,567 or 12,34,567
         text = text.replace(",", "") if is_thousands else text.replace(",", ".")
     elif text.count(".") > 1:
         text = text.replace(".", "")
@@ -217,7 +254,10 @@ def decode(raw: bytes) -> str:
     if raw.startswith(b"PK\x03\x04") or raw.startswith(b"\xd0\xcf\x11\xe0"):
         raise CsvFormatError("this looks like an Excel workbook; save it as CSV and upload that")
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return raw.decode("utf-16")
+        return raw.decode("utf-16", errors="replace")
+    if b"\0" in raw[:2]:  # UTF-16 without its byte order mark
+        return raw.decode("utf-16-be" if raw[0] == 0 else "utf-16-le", errors="replace")
+    raw = raw.replace(b"\0", b"")
     for encoding in ("utf-8-sig", "cp1252"):
         try:
             return raw.decode(encoding)
@@ -244,11 +284,12 @@ def _sniff_delimiter(lines: list[str]) -> str:
 def read_rows(text: str) -> list[tuple[int, list[str]]]:
     """Non-blank rows as (line number, stripped cells)."""
     sample = [line for line in text.splitlines() if line.strip()][:50]
-    reader = csv.reader(io.StringIO(text, newline=""), delimiter=_sniff_delimiter(sample))
     rows = []
     try:
+        reader = csv.reader(io.StringIO(text, newline=""), delimiter=_sniff_delimiter(sample))
         for cells in reader:
-            cells = [cell.strip() for cell in cells]
+            # Excel-safe exports write ="0123" to keep a value as text.
+            cells = [re.sub(r'^="(.*)"$', r"\1", cell.strip()).strip() for cell in cells]
             if any(cells):
                 rows.append((reader.line_num, cells))
     except csv.Error as exc:
@@ -260,11 +301,21 @@ def read_rows(text: str) -> list[tuple[int, list[str]]]:
 
 
 def _header_words(name: str) -> set[str]:
+    name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name)  # "TotalCost"
     return set(re.sub(r"[^a-z0-9]+", " ", name.lower()).split())
 
 
+def _money_score(words: set[str]) -> int:
+    if words & _HEADER_PARTIAL:
+        return 1
+    if words & {"gross", "net", "overhead", "overheads"}:
+        return 2
+    return 4 if "total" in words and len(words) > 1 else 3
+
+
 def header_roles(name: str) -> dict[str, int]:
-    """Roles a header name suggests, scored 1 (weak hint) to 3 (clear)."""
+    """Roles a header name suggests, scored 1 (weak hint) to 4 (clear).
+    Several roles means the column's cells have to decide."""
     words = _header_words(name)
     if not words:
         return {}
@@ -283,8 +334,21 @@ def header_roles(name: str) -> dict[str, int]:
         return {"debit": 3}
     if is_credit:
         return {"credit": 3}
+    if words & _HEADER_GROUPING:
+        return {}
+    if words & _HEADER_QUANTITY:
+        return {"quantity": 3}
+    if words & _HEADER_OTHER and not words & (_HEADER_AMOUNT | _HEADER_NOTE):
+        return {"other": 1}
+    if words & _HEADER_COST and not words & (_HEADER_DESCRIPTION | _HEADER_PARTY):
+        roles = {"cost": _money_score(words)}
+        if words & _HEADER_EXPENSE_LABEL:
+            roles["description"] = 2
+        return roles
+    if words & _HEADER_COST and words & {"name", "item"}:  # "Expense Name", "Cost Item"
+        return {"description": 3, "cost": 1}
     if words & _HEADER_AMOUNT:
-        return {"amount": 3}
+        return {"amount": _money_score(words)}
     if words & _HEADER_DESCRIPTION or words == {"transaction"}:
         return {"description": 3}
     if words & _HEADER_PARTY:
@@ -298,6 +362,7 @@ def header_roles(name: str) -> dict[str, int]:
 class ColumnProfile:
     filled: int = 0
     dates: int = 0
+    excel_dates: int = 0
     times: int = 0
     numbers: int = 0
     fractional: int = 0  # numbers with cents or a sign: amounts rather than ids
@@ -322,6 +387,7 @@ class ColumnProfile:
             self.dates += 1
         elif parse_amount(value) is not None:
             self.numbers += 1
+            self.excel_dates += parse_excel_date(value) is not None
             if re.search(r"[.,]\d{1,2}\)?(?:\s*[A-Za-z]{2})?$|^[(+-]|-$", value):
                 self.fractional += 1
         elif indicator_sign(value):
@@ -341,17 +407,23 @@ class ColumnProfile:
 # `named` applies when the header already says what the column is: the bar
 # is only there to catch a misleading name, so one fitting cell is enough.
 _ROLE_CHECKS = {
-    "date": lambda p, named: (p.dates > 0 if named else p.ratio(p.dates) >= 0.6),
+    "date": lambda p, named: (
+        p.dates > 0 or p.ratio(p.excel_dates) >= 0.9 if named else p.ratio(p.dates) >= 0.6
+    ),
     "time": lambda p, named: p.ratio(p.times + p.dates) >= 0.6,
     "amount": lambda p, named: (p.numbers > 0 if named else p.ratio(p.numbers) >= 0.6),
     "debit": lambda p, named: p.filled == 0 or p.ratio(p.numbers) >= 0.6,
     "credit": lambda p, named: p.filled == 0 or p.ratio(p.numbers) >= 0.6,
+    "cost": lambda p, named: p.ratio(p.numbers) >= 0.5,
+    "quantity": lambda p, named: p.ratio(p.numbers) >= 0.6,
     "balance": lambda p, named: p.ratio(p.numbers) >= 0.6,
     "indicator": lambda p, named: p.ratio(p.indicators) >= 0.8,
     "description": lambda p, named: p.ratio(p.texts) >= 0.3,
     "merchant": lambda p, named: p.ratio(p.texts) >= 0.3,
 }
-_ROLE_ORDER = ["date", "time", "debit", "credit", "amount", "balance", "indicator", "description", "merchant"]
+_ROLE_ORDER = [
+    "date", "time", "debit", "credit", "amount", "cost", "quantity", "balance", "indicator", "description", "merchant",
+]  # fmt: skip
 
 
 @dataclass
@@ -362,6 +434,18 @@ class Layout:
     description_fallbacks: list[int] = field(default_factory=list)
     date_formats: list[str] = field(default_factory=lambda: list(DATE_FORMATS))
     decimal_comma: dict[int, bool] = field(default_factory=dict)
+    excel_dates: bool = False
+
+    def row_date(self, cells: list[str]) -> date | None:
+        value = self.cell(cells, "date")
+        return parse_date(value, self.date_formats) or (parse_excel_date(value) if self.excel_dates else None)
+
+    def lists_expenses(self, role: str | None = None) -> bool:
+        """Whether the headers (or just that role's) say the file is about
+        money spent: "Expense", "Overhead", "Cost"..."""
+        if role is None:
+            return any(_header_words(header) & (_HEADER_COST - _HEADER_PARTIAL) for header in self.headers)
+        return bool(_header_words(self.headers[self.columns[role]]) & _HEADER_EXPENSE)
 
     def cell(self, cells: list[str], role: str) -> str:
         index = self.columns.get(role)
@@ -382,7 +466,7 @@ def _find_header(rows) -> int | None:
     for position, (_, cells) in enumerate(rows[:HEADER_SEARCH_ROWS]):
         if any(parse_date(cell) or parse_amount(cell) is not None for cell in cells if cell):
             continue
-        hits = sum(1 for cell in cells if header_roles(cell))
+        hits = sum(1 for cell in cells if header_roles(cell).keys() - {"other"})
         if hits > best_hits:
             best, best_hits = position, hits
     return best
@@ -416,7 +500,48 @@ def _are_complementary(rows, first, second) -> bool:
     return bool(sample) and one_filled / len(sample) >= 0.9
 
 
-def _assign_from_headers(headers, profiles) -> dict[str, int]:
+def _is_row_counter(rows, index, decimal_comma) -> bool:
+    """1001, 1002, 1003...: a row id, not money."""
+    values = [parse_amount(cells[index], decimal_comma.get(index, False)) for _, cells in rows[:PROFILE_ROWS]]
+    return len(values) > 1 and all(None not in (a, b) and b - a == 1 for a, b in zip(values, values[1:]))
+
+
+def _settle_cost(columns, headers, profiles, rows):
+    """Turns a "cost" column into the money-out column, unless the file has
+    a better one, together with the columns needed to get the full cost."""
+    cost, quantity = columns.pop("cost", None), columns.pop("quantity", None)
+    if cost is None or "amount" in columns or "debit" in columns:
+        return
+    columns["debit"] = cost
+    words = _header_words(headers[cost])
+    if words & _HEADER_PER_UNIT and quantity is not None:
+        columns["quantity"] = quantity
+    free = [index for index in range(len(headers)) if index not in columns.values()]
+    if "total" not in words and not words & {"overhead", "overheads"}:
+        # Overhead comes on top of the direct cost, so the two add up.
+        overhead = next(
+            (
+                index for index in free
+                if _header_words(headers[index]) & {"overhead", "overheads"} and _ROLE_CHECKS["cost"](profiles[index], True)
+            ),
+            None,
+        )  # fmt: skip
+        if overhead is not None:
+            columns["overhead"] = overhead
+    if "credit" not in columns:  # "Charges" next to "Payments"
+        credit = next(
+            (
+                index for index in free
+                if not header_roles(headers[index]) and _ROLE_CHECKS["cost"](profiles[index], True)
+                and _are_complementary(rows, cost, index)
+            ),
+            None,
+        )  # fmt: skip
+        if credit is not None:
+            columns["credit"] = credit
+
+
+def _assign_from_headers(headers, profiles, rows) -> dict[str, int]:
     columns: dict[str, int] = {}
     for role in _ROLE_ORDER:
         candidates = [
@@ -428,8 +553,12 @@ def _assign_from_headers(headers, profiles) -> dict[str, int]:
         ]
         if candidates:
             columns[role] = -max(candidates)[1]
-    if "amount" in columns and ("debit" in columns or "credit" in columns):
-        del columns["amount"]
+    if "amount" in columns:
+        if "debit" in columns or ("credit" in columns and "cost" in columns):
+            del columns["amount"]
+        else:  # credits alone would lose every payment
+            columns.pop("credit", None)
+    _settle_cost(columns, headers, profiles, rows)
     return columns
 
 
@@ -463,7 +592,9 @@ def _assign_from_content(columns, headers, profiles, rows, decimal_comma):
                 (a for a in numeric for b in numeric if a != b and _is_balance(rows, a, b, decimal_comma)), None
             )
             if amount is None:
-                amount = max(numeric, key=lambda index: (profiles[index].ratio(profiles[index].fractional), -index))
+                amount = max(numeric, key=lambda index: (
+                    not _is_row_counter(rows, index, decimal_comma), profiles[index].ratio(profiles[index].fractional), -index
+                ))
             columns["amount"] = amount
         free = [index for index in free if index not in columns.values()]
 
@@ -506,11 +637,11 @@ def detect_layout(raw: bytes) -> Layout:
             profiles[index].add(value)
     decimal_comma = {index: uses_decimal_comma([cells[index] for cells in sample]) for index in range(width)}
 
-    columns = _assign_from_headers(headers, profiles)
+    columns = _assign_from_headers(headers, profiles, data)
     _assign_from_content(columns, headers, profiles, data, decimal_comma)
 
     if "date" not in columns:
-        raise CsvFormatError("could not find a date column")
+        raise CsvFormatError("could not find a date column (every transaction needs a date)")
     if not any(role in columns for role in ("amount", "debit", "credit")):
         raise CsvFormatError("could not find an amount column")
     if "description" not in columns:
@@ -519,7 +650,9 @@ def detect_layout(raw: bytes) -> Layout:
     fallbacks = [
         index
         for index, header in enumerate(headers)
-        if index not in columns.values() and "description" in header_roles(header)
+        if index not in columns.values()
+        and "description" in (roles := header_roles(header))
+        and ("cost" not in roles or _ROLE_CHECKS["description"](profiles[index], True))
     ]
     return Layout(
         headers=headers,
@@ -528,4 +661,5 @@ def detect_layout(raw: bytes) -> Layout:
         description_fallbacks=fallbacks,
         date_formats=rank_date_formats([cells[columns["date"]] for cells in sample]),
         decimal_comma=decimal_comma,
+        excel_dates=profiles[columns["date"]].excel_dates > 0,
     )

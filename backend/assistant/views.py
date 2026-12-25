@@ -8,13 +8,18 @@ from django.http import JsonResponse, StreamingHttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
+from filings.services.lookup import filings_answer, filings_for_question
 from market.models import Symbol
+from market.tasks import enqueue
 
+from . import answer_cache
 from .busy import chat_in_progress
 from .context import build_context, stock_analyses
+from .exact_answer import exact_answer
 from .factcheck import contradicted_directions, contradicted_readings, misattributed_numbers, unsupported_numbers
-from .intent import ADD_TRANSACTION, GENERAL, UPDATE_TRANSACTION, classify_intent, extract_tickers
+from .intent import ADD_TRANSACTION, GENERAL, SEC_FILINGS, UPDATE_TRANSACTION, classify_intent, extract_tickers
 from .ollama import model_fields
+from .tasks import prime_chat as prime_chat_task
 from .transactions import add_transaction, update_transaction
 from .think import ThinkTagFilter
 
@@ -46,6 +51,13 @@ STOCK_INSTRUCTIONS = (
     "a reading bullish, bearish, risky or safe unless the analysis says so, and don't "
     "confuse beta with volatility. Do not calculate new numbers, give price targets or "
     "predict future prices."
+)
+# Placed right before the question when it's about SEC filings.
+FILINGS_INSTRUCTIONS = (
+    "Answer using the SEC filings above, in a few short sentences: who filed, which form and "
+    "when, which company it is about, and what they bought, sold or own. Copy share counts, "
+    "prices, dollar amounts, percentages and dates exactly as written. If the filings don't "
+    "answer the question, say so. Do not calculate new numbers or predict prices."
 )
 # Sent as Ollama's system message, so it applies to every chat without
 # changing the prompt. Replies are capped at ASSISTANT_MAX_REPLY_TOKENS too;
@@ -82,17 +94,25 @@ def clean_history(raw) -> list[dict]:
     return turns[-MAX_HISTORY_MESSAGES:]
 
 
-def build_prompt(message: str, context: str, history: list[dict], stock_analysis: bool = False) -> str:
+def prompt_opening(context: str) -> str:
+    return f"{SYSTEM_PREAMBLE}\n\n### Context\n{context}"
+
+
+def build_prompt(
+    message: str, context: str, history: list[dict], stock_analysis: bool = False, filings: bool = False
+) -> str:
     if not context and not history:
         return message
     sections = []
     if context:
-        sections.append(f"{SYSTEM_PREAMBLE}\n\n### Context\n{context}")
+        sections.append(prompt_opening(context))
     if history:
         lines = [f"{'User' if t['role'] == 'user' else 'Assistant'}: {t['content']}" for t in history]
         sections.append("### Conversation so far\n" + "\n".join(lines))
     if stock_analysis:
         sections.append(f"### How to answer\n{STOCK_INSTRUCTIONS}")
+    elif filings:
+        sections.append(f"### How to answer\n{FILINGS_INSTRUCTIONS}")
     sections.append(f"### Question\n{message}")
     return "\n\n".join(sections)
 
@@ -172,6 +192,30 @@ async def model_health(request):
     )
 
 
+@csrf_exempt
+@require_POST
+async def prime_chat(request):
+    """Called when the chat page opens; see prime.py."""
+    user = await sync_to_async(lambda: request.user if request.user.is_authenticated else None)()
+    queued = user is not None and await sync_to_async(enqueue)(prime_chat_task, user.pk)
+    return JsonResponse({"queued": queued})
+
+
+def _exact_response(intent: str, answer: str):
+    """A figure computed from the user's records, in the same event format
+    as a model answer; see exact_answer.py."""
+
+    async def event_stream():
+        yield f"event: meta\ndata: {json.dumps({'intent': intent, 'tickers': []})}\n\n"
+        yield f"data: {json.dumps({'token': answer})}\n\n"
+        yield "event: done\ndata: {}\n\n"
+
+    response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
+    response["Cache-Control"] = "no-cache"
+    response["X-Accel-Buffering"] = "no"
+    return response
+
+
 def _command_response(user, intent: str, message: str):
     """Runs an add/update-transaction command and streams its reply in the
     same event format as a model answer, so the client needs no special case."""
@@ -209,7 +253,7 @@ async def chat(request):
     user = await sync_to_async(lambda: request.user if request.user.is_authenticated else None)()
     known = await sync_to_async(_known_tickers)()
     tickers = extract_tickers(message, known)
-    intent = classify_intent(message, tickers)
+    own_intent = intent = classify_intent(message, tickers)
     if intent in (ADD_TRANSACTION, UPDATE_TRANSACTION) and user is not None:
         return _command_response(user, intent, message)
     if intent in (ADD_TRANSACTION, UPDATE_TRANSACTION):
@@ -226,19 +270,50 @@ async def chat(request):
                 intent, tickers = previous_intent, tickers or previous_tickers
                 break
     previous_question = next((t["content"] for t in reversed(history) if t["role"] == "user"), "")
-    analyses = await sync_to_async(stock_analyses)(user, intent, tickers)
-    context = await sync_to_async(build_context)(user, intent, tickers, message, previous_question, analyses)
-    prompt = build_prompt(message, context, history, stock_analysis=bool(analyses))
+    if user is not None and not tickers:
+        exact = await sync_to_async(exact_answer)(user, message, previous_question)
+        if exact:
+            return _exact_response(intent, exact)
+    # Filings questions may fetch from EDGAR; any other question only gets
+    # stored filings by a filer it names ("is Icahn still buying?").
+    filings = await sync_to_async(filings_for_question)(user, message, tickers, intent == SEC_FILINGS)
+    if filings and intent == GENERAL:
+        intent = SEC_FILINGS
+    analyses = [] if intent == SEC_FILINGS else await sync_to_async(stock_analyses)(user, intent, tickers)
+    context = await sync_to_async(build_context)(
+        user, intent, tickers, message, previous_question, analyses, filings
+    )
+    filings_question = intent == SEC_FILINGS and bool(filings)
+    prompt = build_prompt(message, context, history, stock_analysis=bool(analyses), filings=filings_question)
+
+    thinking = settings.OLLAMA_MODEL not in _NO_THINKING
+    fields = {"system": REPLY_STYLE, **model_fields(num_predict=reply_budget(thinking=True))}
+    checked = "stock" if analyses else "filings" if filings_question else ""
+    relevant_history = [] if answer_cache.stands_alone(message, own_intent) else history
+    key = answer_cache.answer_key(user.pk if user else None, message, context, relevant_history, [fields, checked])
+    # "Ask again" in the UI sends fresh, for a new answer from the model.
+    saved = None if payload.get("fresh") is True else await answer_cache.load(key)
 
     async def event_stream():
-        yield f"event: meta\ndata: {json.dumps({'intent': intent, 'tickers': tickers})}\n\n"
+        meta = {"intent": intent, "tickers": tickers, **({"cached": True} if saved else {})}
+        yield f"event: meta\ndata: {json.dumps(meta)}\n\n"
         if analyses:
             # The exact figures, shown beside whatever the model writes.
             yield f"event: analysis\ndata: {json.dumps({'stocks': analyses})}\n\n"
 
+        if saved:
+            if saved["thinking"]:
+                yield f"event: thinking\ndata: {json.dumps({'token': saved['thinking']})}\n\n"
+            if saved["problems"]:
+                replacement = {"content": saved["content"], "problems": saved["problems"]}
+                yield f"event: replace\ndata: {json.dumps(replacement)}\n\n"
+            else:
+                yield f"data: {json.dumps({'token': saved['content']})}\n\n"
+            yield "event: done\ndata: {}\n\n"
+            return
+
         think_filter = ThinkTagFilter()
         url = f"{settings.OLLAMA_HOST}/api/generate"
-        thinking = settings.OLLAMA_MODEL not in _NO_THINKING
         body = {
             "prompt": prompt,
             "system": REPLY_STYLE,
@@ -250,8 +325,8 @@ async def chat(request):
         if not fits_context(prompt, thinking):
             logger.warning("chat prompt (%d chars) may not fit OLLAMA_NUM_CTX=%d", len(prompt), settings.OLLAMA_NUM_CTX)
         error = None
-        cut_off = False
-        answer = []
+        cut_off = finished = False
+        answer, reasoning = [], []
 
         try:
             # Marked as running so news summaries wait until the reply is done.
@@ -277,12 +352,14 @@ async def chat(request):
                                 if data.get("thinking"):
                                     # R1's reasoning, streamed separately by Ollama;
                                     # the UI shows it in a collapsible panel.
+                                    reasoning.append(data["thinking"])
                                     yield f"event: thinking\ndata: {json.dumps({'token': data['thinking']})}\n\n"
                                 visible = think_filter.feed(data.get("response", ""))
                                 if visible:
                                     answer.append(visible)
                                     yield f"data: {json.dumps({'token': visible})}\n\n"
                                 if data.get("done"):
+                                    finished = True
                                     # Hit the reply (and thinking) budget.
                                     cut_off = data.get("done_reason") == "length"
                                     break
@@ -298,6 +375,7 @@ async def chat(request):
         if tail:
             answer.append(tail)
             yield f"data: {json.dumps({'token': tail})}\n\n"
+        content, problems = "".join(answer), []
         if analyses:
             # The model only rewords the analysis; if it changed a figure (or
             # wrote nothing), the exact library wording replaces its answer.
@@ -305,10 +383,28 @@ async def chat(request):
             problems = check_answer(text, prompt, context, analyses) if text.strip() else ["the model gave no answer"]
             if problems:
                 logger.info("replacing stock answer: %s", "; ".join(problems))
-                replacement = {"content": analysis_answer(analyses), "problems": problems}
+                content = analysis_answer(analyses)
+                replacement = {"content": content, "problems": problems}
                 yield f"event: replace\ndata: {json.dumps(replacement)}\n\n"
             else:
+                content += STOCK_DISCLAIMER
                 yield f"data: {json.dumps({'token': STOCK_DISCLAIMER})}\n\n"
+        elif filings_question:
+            # Same check for filings: a share count or price the filings
+            # don't contain means the model misread them (and if the model
+            # failed, the parsed filings still answer the question).
+            text = "".join(answer)
+            problems = [f"{n} isn't in the filings" for n in unsupported_numbers(text, prompt)]
+            if not text.strip():
+                problems = ["the model gave no answer"]
+            if problems:
+                logger.info("replacing filings answer: %s", "; ".join(problems))
+                content = filings_answer(filings)
+                replacement = {"content": content, "problems": problems}
+                yield f"event: replace\ndata: {json.dumps(replacement)}\n\n"
+        # Only complete answers are worth repeating.
+        if finished and not error and not cut_off and "".join(answer).strip():
+            await answer_cache.save(key, "".join(reasoning), content, problems)
         if error:
             yield f"event: error\ndata: {json.dumps({'error': error})}\n\n"
         yield "event: done\ndata: {}\n\n"

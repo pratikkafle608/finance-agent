@@ -103,9 +103,9 @@ class SummarizeTests(TestCase):
             published_at=datetime(2026, 9, 2, tzinfo=timezone.utc),
         )
         NewsItem.objects.create(symbol=symbol, title="Done", url="https://example.com/done", summary="Already summarized.")
-        chat_active = mock.patch.object(ingest, "chat_active", return_value=False)
-        self.chat_active = chat_active.start()
-        self.addCleanup(chat_active.stop)
+        should_wait = mock.patch.object(ingest, "summaries_should_wait", return_value=False)
+        self.should_wait = should_wait.start()
+        self.addCleanup(should_wait.stop)
 
     @mock.patch.object(ingest, "summarize_news", return_value="One-line header.")
     @mock.patch.object(ingest, "fetch_article_text", return_value="Full article body")
@@ -154,7 +154,7 @@ class SummarizeTests(TestCase):
     @mock.patch.object(ingest, "fetch_article_text", return_value="")
     def test_defers_remaining_items_once_a_chat_starts(self, _, summarize_news):
         # A chat starts after the first summary.
-        self.chat_active.side_effect = [False, True]
+        self.should_wait.side_effect = [False, True]
         with self.assertRaises(SummariesDeferred) as deferred:
             summarize_pending_news()
         self.assertEqual(deferred.exception.summarized, 1)

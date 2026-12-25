@@ -174,7 +174,9 @@ class TransactionViewSet(viewsets.ModelViewSet):
         if not account_id or not upload:
             return Response({"error": "'account' and 'file' are required"}, status=status.HTTP_400_BAD_REQUEST)
 
-        account = Account.objects.filter(id=account_id, owner=request.user).first()
+        account = None
+        if str(account_id).isdecimal():
+            account = Account.objects.filter(id=account_id, owner=request.user).first()
         if account is None:
             return Response({"error": "account not found"}, status=status.HTTP_404_NOT_FOUND)
 

@@ -103,7 +103,7 @@ function CsvImport({ accounts, onImported }: { accounts: Account[]; onImported: 
             <input
               ref={input}
               type="file"
-              accept=".csv,text/csv"
+              accept=".csv,.tsv,.txt,text/csv"
               hidden
               onChange={(e) => {
                 const file = e.target.files?.[0];
