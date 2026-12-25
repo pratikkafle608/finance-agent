@@ -56,7 +56,7 @@ class SavedAnswerTests(TestCase):
         self.calls += 1
         return httpx.Response(200, content="\n".join(json.dumps(line) for line in self.lines).encode())
 
-    async def ask(self, message="What's my balance?", **payload):
+    async def ask(self, message="Is my balance healthy?", **payload):
         with fake_ollama(self.handler):
             response = await self.async_client.post(
                 "/api/chat/", data=json.dumps({"message": message, **payload}), content_type="application/json"
@@ -65,7 +65,7 @@ class SavedAnswerTests(TestCase):
 
     async def test_repeat_is_answered_without_the_model(self):
         first = await self.ask()
-        again = await self.ask("  what's my BALANCE ")
+        again = await self.ask("  is my BALANCE healthy ")
         self.assertEqual(self.calls, 1)
         self.assertNotIn("cached", first[0][1])
         self.assertIs(again[0][1]["cached"], True)

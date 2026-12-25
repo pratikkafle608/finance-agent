@@ -15,6 +15,7 @@ from market.tasks import enqueue
 from . import answer_cache
 from .busy import chat_in_progress
 from .context import build_context, stock_analyses
+from .exact_answer import exact_answer
 from .factcheck import contradicted_directions, contradicted_readings, misattributed_numbers, unsupported_numbers
 from .intent import ADD_TRANSACTION, GENERAL, SEC_FILINGS, UPDATE_TRANSACTION, classify_intent, extract_tickers
 from .ollama import model_fields
@@ -200,6 +201,21 @@ async def prime_chat(request):
     return JsonResponse({"queued": queued})
 
 
+def _exact_response(intent: str, answer: str):
+    """A figure computed from the user's records, in the same event format
+    as a model answer; see exact_answer.py."""
+
+    async def event_stream():
+        yield f"event: meta\ndata: {json.dumps({'intent': intent, 'tickers': []})}\n\n"
+        yield f"data: {json.dumps({'token': answer})}\n\n"
+        yield "event: done\ndata: {}\n\n"
+
+    response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
+    response["Cache-Control"] = "no-cache"
+    response["X-Accel-Buffering"] = "no"
+    return response
+
+
 def _command_response(user, intent: str, message: str):
     """Runs an add/update-transaction command and streams its reply in the
     same event format as a model answer, so the client needs no special case."""
@@ -254,6 +270,10 @@ async def chat(request):
                 intent, tickers = previous_intent, tickers or previous_tickers
                 break
     previous_question = next((t["content"] for t in reversed(history) if t["role"] == "user"), "")
+    if user is not None and not tickers:
+        exact = await sync_to_async(exact_answer)(user, message, previous_question)
+        if exact:
+            return _exact_response(intent, exact)
     # Filings questions may fetch from EDGAR; any other question only gets
     # stored filings by a filer it names ("is Icahn still buying?").
     filings = await sync_to_async(filings_for_question)(user, message, tickers, intent == SEC_FILINGS)
