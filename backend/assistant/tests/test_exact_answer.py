@@ -70,6 +70,24 @@ class ExactAnswerTests(TestCase):
                 self.assertIn("$900.00 has no category yet", answer)
         self.assertIn("in August 2026 is **Dining**: $14.00", self.ask("What was my biggest spending category last month?"))
 
+    def test_largest_single_expense_is_not_a_category_or_transfer(self):
+        self.assertEqual(
+            self.ask("What was my largest single expense in September?"),
+            "Your largest single expense in September 2026 was **$900.00** at ZORBLAX LLC on 2026-09-16.",
+        )
+        self.assertIn("**$14.00** at CHIPOTLE 1234 on 2026-08-10", self.ask("What was my biggest purchase last month?"))
+
+    def test_which_month_cost_more(self):
+        for question in [
+            "Did I spend more in August or September 2026?", "Did I spend more in September or August?",
+            "Did I spend more this month or last month?",
+        ]:  # fmt: skip
+            with self.subTest(question=question):
+                self.assertEqual(
+                    self.ask(question),
+                    "You spent more in **September 2026**: $1,190.25, against $14.00 in August 2026 ($1,176.25 more).",
+                )
+
     def test_balances(self):
         for question in ["What is my account balance?", "what's my balance", "How much money do I have?"]:
             with self.subTest(question=question):
@@ -89,7 +107,8 @@ class ExactAnswerTests(TestCase):
             "How much did I spend on purchases over $50?", "How much did I spend this quarter?",
             "How much did I not spend on dining?", "How much did I spend on that?", "How much did I spend a week?",
             "How much did I spend on my credit card?", "How much did I spend on everything except dining?",
-            "What is my biggest expense?", "What is my second biggest spending category?",
+            "What is my biggest dining expense?", "What are my biggest expenses?", "Did I spend more on dining or groceries?",
+            "Did I spend more in July, August or September?", "What is my second biggest spending category?",
             "What will my balance be next month?", "Is my balance enough for a car?", "What is inflation?", "",
         ]:  # fmt: skip
             with self.subTest(question=question):
