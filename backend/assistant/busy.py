@@ -21,6 +21,11 @@ logger = logging.getLogger(__name__)
 KEY_PREFIX = "assistant:chat:"
 # Longer than any chat reply; only matters if a worker dies mid-chat.
 KEY_TTL_SECONDS = 600
+# Ollama skips re-reading the start of a prompt it has just seen, until it
+# runs something else. Summaries leave it alone this long after a chat reply
+# or priming (see prime.py), so the next question still benefits.
+HOLD_KEY = "assistant:hold"
+HOLD_SECONDS = 120
 
 
 def _async_client():
@@ -48,10 +53,26 @@ async def chat_in_progress():
     finally:
         if marked:
             try:
+                await client.set(HOLD_KEY, 1, ex=HOLD_SECONDS)
                 await client.delete(key)
             except redis.RedisError:
                 logger.warning("could not clear chat marker; it expires on its own", exc_info=True)
         await client.aclose()
+
+
+def hold_model(seconds: int = HOLD_SECONDS) -> None:
+    try:
+        _client().set(HOLD_KEY, 1, ex=seconds)
+    except redis.RedisError:
+        logger.warning("could not hold summaries back", exc_info=True)
+
+
+def summaries_should_wait() -> bool:
+    try:
+        return bool(_client().exists(HOLD_KEY)) or chat_active()
+    except redis.RedisError:
+        logger.warning("could not check whether the model is held", exc_info=True)
+        return False
 
 
 def chat_active() -> bool:

@@ -78,4 +78,27 @@ describe("ChatPage", () => {
     renderChat();
     expect(screen.getByText("Saved answer")).toBeInTheDocument();
   });
+
+  it("marks a saved answer and can ask the model again", async () => {
+    const fetchMock = mockBackend([
+      sse("meta", { intent: "account_balance", tickers: [], cached: true }),
+      sse(null, { token: "You have 2400." }),
+      sse("done", {}),
+    ]);
+    const user = userEvent.setup();
+    renderChat();
+    await user.type(screen.getByLabelText("Ask about your finances"), "What's my balance?{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Ask again" }));
+
+    await waitFor(() => {
+      const bodies = fetchMock.mock.calls
+        .filter(([url]) => String(url) === "/api/chat/")
+        .map(([, init]) => JSON.parse(String(init?.body)));
+      expect(bodies.map((b) => [b.message, b.fresh])).toEqual([
+        ["What's my balance?", undefined],
+        ["What's my balance?", true],
+      ]);
+    });
+    expect(fetchMock.mock.calls.filter(([url]) => String(url) === "/api/chat/prime/")).toHaveLength(1);
+  });
 });

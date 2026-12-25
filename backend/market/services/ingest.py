@@ -1,7 +1,7 @@
 import logging
 from datetime import datetime, timezone
 
-from assistant.busy import chat_active
+from assistant.busy import summaries_should_wait
 
 from ..models import NewsItem, Symbol
 from .market_data import fetch_article_text, fetch_news, fetch_profile, fetch_quote, normalize_news_item
@@ -114,9 +114,9 @@ def summarize_pending_news(limit: int = 10) -> int:
     )[:limit]
     summarized = 0
     for item in pending:
-        if chat_active():
+        if summaries_should_wait():
             # Ollama runs one request at a time; a summary now would make
-            # the chatting user wait for it.
+            # the chatting user wait for it, or for their data to be reread.
             raise SummariesDeferred(summarized)
         try:
             summarized += summarize_news_item(item)

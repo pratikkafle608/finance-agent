@@ -1,6 +1,7 @@
 from django.test import SimpleTestCase
 
-from assistant.busy import chat_active, chat_in_progress
+from assistant import busy
+from assistant.busy import HOLD_KEY, chat_active, chat_in_progress, summaries_should_wait
 
 from .fake_redis import fake_redis
 
@@ -16,6 +17,16 @@ class ChatInProgressTests(SimpleTestCase):
                 # The other chat is still running.
                 self.assertTrue(chat_active())
             self.assertFalse(chat_active())
+
+    async def test_summaries_also_wait_a_little_after_a_chat(self):
+        with fake_redis():
+            self.assertFalse(summaries_should_wait())
+            async with chat_in_progress():
+                self.assertTrue(summaries_should_wait())
+            self.assertTrue(summaries_should_wait())
+            self.assertTrue(0 < busy._client().ttl(HOLD_KEY) <= 120)
+            busy._client().delete(HOLD_KEY)
+            self.assertFalse(summaries_should_wait())
 
     async def test_marker_is_cleared_when_the_chat_fails(self):
         with fake_redis():

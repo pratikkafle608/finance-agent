@@ -444,6 +444,9 @@ def _rows_table(rows: pd.DataFrame) -> str:
     return "Date | Description | Amount | Category | Account\n" + "\n".join(_row(r) for _, r in rows.iterrows())
 
 
+NO_TRANSACTIONS = "The user has not imported or entered any transactions yet."
+
+
 def _matching_section(df: pd.DataFrame, found: QuestionFilter, include_rows: bool) -> str:
     matched = apply_filter(df, found)
     header = f"Transactions matching the question ({found.describe()})"
@@ -474,12 +477,18 @@ def _matching_section(df: pd.DataFrame, found: QuestionFilter, include_rows: boo
     return "\n".join(lines)
 
 
+def finance_opening(user) -> str:
+    """The start of build_finance_context that doesn't depend on the question."""
+    df = load_transactions(user)
+    return NO_TRANSACTIONS if df.empty else overview(df)
+
+
 def build_finance_context(user, question: str, previous_question: str = "", today: date | None = None) -> str:
     """Everything the assistant needs to answer a question about the user's
     own money from their imported data."""
     df = load_transactions(user)
     if df.empty:
-        return "The user has not imported or entered any transactions yet."
+        return NO_TRANSACTIONS
     today = today or date.today()
 
     found = parse_question(question, df, today)

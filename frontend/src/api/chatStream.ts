@@ -6,7 +6,7 @@ export type ChatTurn = { role: "user" | "assistant"; content: string };
 export type StockFacts = { ticker: string; name: string; facts: string[] };
 
 export type ChatEvent =
-  | { type: "meta"; intent: string; tickers: string[] }
+  | { type: "meta"; intent: string; tickers: string[]; cached?: boolean }
   | { type: "analysis"; stocks: StockFacts[] }
   | { type: "replace"; content: string; problems: string[] }
   | { type: "thinking"; token: string }
@@ -53,7 +53,7 @@ function parseBlock(block: string): ChatEvent | null {
   }
   switch (name) {
     case "meta":
-      return { type: "meta", intent: String(data.intent ?? ""), tickers: (data.tickers as string[]) ?? [] };
+      return { type: "meta", intent: String(data.intent ?? ""), tickers: (data.tickers as string[]) ?? [], ...(data.cached ? { cached: true } : {}) };
     case "analysis":
       return { type: "analysis", stocks: (data.stocks as StockFacts[]) ?? [] };
     case "replace":
@@ -69,18 +69,26 @@ function parseBlock(block: string): ChatEvent | null {
   }
 }
 
+/** Has the backend read this user's data into the model while they type. Best effort. */
+export function primeChat(): void {
+  fetch("/api/chat/prime/", { method: "POST", credentials: "same-origin", headers: requestHeaders("POST", false) }).catch(
+    () => undefined,
+  );
+}
+
 /** POSTs a question and reports each streamed event until the stream ends. */
 export async function streamChat(
   message: string,
   history: ChatTurn[],
   onEvent: (event: ChatEvent) => void,
   signal: AbortSignal,
+  fresh = false,
 ): Promise<void> {
   const response = await fetch("/api/chat/", {
     method: "POST",
     credentials: "same-origin",
     headers: requestHeaders("POST", true),
-    body: JSON.stringify({ message, history }),
+    body: JSON.stringify({ message, history, ...(fresh ? { fresh: true } : {}) }),
     signal,
   });
   if (!response.ok || !response.body) {

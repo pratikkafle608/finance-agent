@@ -28,6 +28,8 @@ _module_patches = ExitStack()
 def setUpModule():
     # Every chat marks itself running in Redis; keep that in memory.
     _module_patches.enter_context(fake_redis())
+    # These tests repeat questions with different model replies; see test_speed.
+    _module_patches.enter_context(override_settings(ASSISTANT_ANSWER_CACHE_SECONDS=0))
 
 
 def tearDownModule():
