@@ -254,3 +254,111 @@ class FlexibleFormatImportTests(TestCase):
         self.assertEqual((result.created, result.skipped), (10, 150))
         self.assertEqual(len(result.errors), 101)
         self.assertEqual(result.errors[-1], "...and 50 more rows skipped")
+
+
+class ExpenseSheetImportTests(TestCase):
+    """Hand-made expense lists: "Overhead", "Cost", "Expense"... as headers."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user("carol")
+
+    def amounts(self, text, account_type=Account.AccountType.CHECKING, encoding="utf-8"):
+        account = Account.objects.create(
+            owner=self.user, name=f"Account {Account.objects.count()}", account_type=account_type
+        )
+        self.result = import_transactions_csv(account, io.BytesIO(text.encode(encoding)))
+        return {t.description: t.amount for t in Transaction.objects.filter(account=account)}
+
+    def test_costs_are_money_out_whatever_the_columns_are_called(self):
+        for headers in [
+            "Overhead,Cost", "Expense,Cost", "Expense,Amount", "Name of Expense,Cost of Expense", "Description,Expense",
+            "Overhead Expense,Overhead Cost", "ItemName,TotalCost", "Item,Price", "Bill,Amount Paid", "OVERHEAD,COST ($)",
+            "Description,Overhead",
+        ]:  # fmt: skip
+            with self.subTest(headers=headers):
+                amounts = self.amounts(f"Date,{headers}\n2026-09-01,Rent,1500\n2026-09-02,Power,120.50\n")
+                self.assertEqual(self.result.errors, [])
+                self.assertEqual(amounts, {"Rent": Decimal("-1500.00"), "Power": Decimal("-120.50")})
+
+    def test_income_and_expense_columns_are_not_swapped(self):
+        expected = {"Pay": Decimal("3000.00"), "Power": Decimal("-120.00")}
+        for blank in ("", "0"):
+            for headers, pay, power in [
+                ("Income,Expense", f"3000,{blank}", f"{blank},120"), ("Expenses,Income", f"{blank},3000", f"120,{blank}"),
+            ]:  # fmt: skip
+                with self.subTest(headers=headers, blank=blank):
+                    self.assertEqual(
+                        self.amounts(f"Date,Item,{headers}\n2026-09-01,Pay,{pay}\n2026-09-02,Power,{power}\n"), expected
+                    )
+
+    def test_charges_next_to_payments(self):
+        amounts = self.amounts("Date,Description,Charges,Payments\n2026-09-01,Cafe,4.50,\n2026-09-02,Thanks,,300\n")
+        self.assertEqual(amounts, {"Cafe": Decimal("-4.50"), "Thanks": Decimal("300.00")})
+
+    def test_overhead_is_added_to_the_cost_unless_there_is_a_total(self):
+        amounts = self.amounts("Date,Description,Overhead,Cost\n2026-09-01,Job,100,1500\n2026-09-02,Ink,,20\n")
+        self.assertEqual(amounts, {"Job": Decimal("-1600.00"), "Ink": Decimal("-20.00")})
+        amounts = self.amounts("Date,Description,Overhead,Cost,Total Cost\n2026-09-01,Job,100,1500,1600\n")
+        self.assertEqual(amounts, {"Job": Decimal("-1600.00")})
+
+    def test_total_beats_unit_price_and_is_worked_out_when_missing(self):
+        for text in [
+            "Date,Item,Quantity,Unit Price,Total\n2026-09-01,Pens,3,2.00,6.00\n",
+            "Date,Item,Qty,Unit Cost\n2026-09-01,Pens,3,2.00\n",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(self.amounts(text), {"Pens": Decimal("-6.00")})
+
+    def test_refund_in_a_cost_column_is_money_in(self):
+        rows = "2026-09-01,Shoes,{0}80\n2026-09-02,Hat,{0}20\n2026-09-03,Shoes returned,{1}80\n"
+        for signs in [("", "-"), ("-", "")]:
+            with self.subTest(signs=signs):
+                amounts = self.amounts("Date,Item,Cost\n" + rows.format(*signs))
+                self.assertEqual((amounts["Hat"], amounts["Shoes returned"]), (Decimal("-20.00"), Decimal("80.00")))
+
+    def test_type_column_still_decides_for_a_cost_column(self):
+        amounts = self.amounts("Date,Item,Type,Cost\n2026-09-01,Rent,Expense,1500\n2026-09-02,Pay,Income,3000\n")
+        self.assertEqual(amounts, {"Rent": Decimal("-1500.00"), "Pay": Decimal("3000.00")})
+
+    def test_signed_expense_sheet_keeps_its_signs(self):
+        amounts = self.amounts("Date,Expense,Amount\n2026-09-01,Rent,-1500\n2026-09-02,Food,-20\n2026-09-03,Pay,3000\n")
+        self.assertEqual((amounts["Rent"], amounts["Pay"]), (Decimal("-1500.00"), Decimal("3000.00")))
+
+    def test_row_ids_are_not_amounts(self):
+        for header in ("ID,Date,Item,Betrag\n", ""):
+            with self.subTest(header=header):
+                amounts = self.amounts(header + "1001,2026-09-01,Rent,-1500\n1002,2026-09-02,Power,-120\n")
+                self.assertEqual(amounts, {"Rent": Decimal("-1500.00"), "Power": Decimal("-120.00")})
+
+    def test_fee_column_does_not_replace_the_amount(self):
+        amounts = self.amounts("Date,Description,Amount,Fee\n2026-09-01,Top up,50,0\n2026-09-02,Salary,70,0\n")
+        self.assertEqual(amounts, {"Top up": Decimal("50.00"), "Salary": Decimal("70.00")})
+
+    def test_card_statement_with_only_charges(self):
+        amounts = self.amounts("Date,Description,Amount\n2026-09-01,Cafe,4.50\n", Account.AccountType.CREDIT_CARD)
+        self.assertEqual(amounts, {"Cafe": Decimal("-4.50")})
+
+    def test_excel_serial_and_month_dates(self):
+        for raw, expected in [("46266", date(2026, 9, 1)), ("Sep 2026", date(2026, 9, 1)), ("2026-09", date(2026, 9, 1))]:
+            with self.subTest(raw=raw):
+                self.amounts(f"Date,Expense,Cost\n{raw},Rent,1500\n")
+                self.assertEqual(Transaction.objects.latest("id").date, expected)
+
+    def test_utf16_without_bom_and_excel_text_cells(self):
+        amounts = self.amounts('Date,Expense,Cost\n2026-09-01,="Rent",="1500"\n', encoding="utf-16-le")
+        self.assertEqual(amounts, {"Rent": Decimal("-1500.00")})
+
+    def test_totals_row_and_oversized_amounts_are_skipped(self):
+        amounts = self.amounts("Date,Expense,Cost\n2026-09-01,Rent,1500\n2026-09-02,Typo,99999999999999\nTotal,,1500\n")
+        self.assertEqual(amounts, {"Rent": Decimal("-1500.00")})
+        self.assertEqual(
+            self.result.errors, ["line 3: amount is too large", "line 4: missing or invalid date or description"]
+        )
+
+    def test_huge_cell_is_reported_not_raised(self):
+        self.amounts("Date,Expense,Cost\n2026-09-01," + "x" * 200_000 + ",5\n")
+        self.assertIn("could not read the file as CSV", self.result.errors[0])
+
+    def test_missing_dates_are_explained(self):
+        self.amounts("Expense,Cost\nRent,1500\n")
+        self.assertEqual(self.result.errors, ["could not find a date column (every transaction needs a date)"])

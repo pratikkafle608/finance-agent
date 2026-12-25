@@ -8,11 +8,12 @@ from accounts.models import Account
 
 from ..models import Transaction
 from .categorization import Categorizer
-from .csv_detect import CsvFormatError, Layout, detect_layout, indicator_sign, parse_date, parse_time
+from .csv_detect import CsvFormatError, Layout, detect_layout, indicator_sign, parse_time
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_REPORTED_ERRORS = 100
 _CENT = Decimal("0.01")
+_MAX_AMOUNT = Decimal(10) ** 10  # Transaction.amount holds 10 digits before the point
 
 
 @dataclass
@@ -51,20 +52,42 @@ def _compute_import_hash(account_id, transaction_date, description, amount, occu
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _raw_amount(layout: Layout, cells: list[str]) -> Decimal | None:
+def _debits_are_negative(layout: Layout) -> bool:
+    """Some banks write debits as negatives, some as positives. Whichever is
+    rarer in the column is a reversal, like a refund in a list of costs."""
+    if "debit" not in layout.columns:
+        return False
+    values = [value for _, cells in layout.rows if (value := layout.amount(cells, "debit"))]
+    return sum(1 for value in values if value < 0) > len(values) / 2
+
+
+def _spent(layout: Layout, cells: list[str]) -> Decimal | None:
+    """The debit column, as a full cost: times the quantity when it's a unit
+    price, plus the overhead when that has its own column."""
+    debit = layout.amount(cells, "debit")
+    if debit is not None and "quantity" in layout.columns:
+        quantity = layout.amount(cells, "quantity")
+        debit *= 1 if quantity is None else quantity
+    overhead = layout.amount(cells, "overhead")
+    if overhead is None:
+        return debit
+    return overhead + (debit or 0)
+
+
+def _raw_amount(layout: Layout, cells: list[str], debits_negative: bool) -> Decimal | None:
     """The amount as the file writes it, before any sign convention."""
     if "amount" in layout.columns:
         return layout.amount(cells, "amount")
-    debit, credit = layout.amount(cells, "debit"), layout.amount(cells, "credit")
+    debit, credit = _spent(layout, cells), layout.amount(cells, "credit")
     if debit is None and credit is None:
         return None
-    # Some banks write debits as negatives already, some as positives.
-    return abs(credit or Decimal("0")) - abs(debit or Decimal("0"))
+    debit = debit or Decimal("0")
+    return abs(credit or Decimal("0")) - (-debit if debits_negative else debit)
 
 
-def _sign_convention(layout: Layout, account) -> int | None:
+def _sign_convention(layout: Layout, account, debits_negative: bool) -> int | None:
     """How to read the file's signs: 1 keeps them, -1 flips them (card
-    statements write charges as positive), None means amounts are unsigned
+    statements and expense lists write spending as positive), None means amounts are unsigned
     and each row's indicator decides.
 
     A Type column only covers the values we know ("Purchase", not
@@ -74,22 +97,28 @@ def _sign_convention(layout: Layout, account) -> int | None:
     amounts = [
         (amount, indicator_sign(layout.cell(cells, "indicator")))
         for _, cells in layout.rows
-        if (amount := _raw_amount(layout, cells))
+        if (amount := _raw_amount(layout, cells, debits_negative))
     ]
-    if not any(amount < 0 for amount, _ in amounts) or not any(amount > 0 for amount, _ in amounts):
-        return None if "indicator" in layout.columns else 1
+    one_sided = not any(amount < 0 for amount, _ in amounts) or not any(amount > 0 for amount, _ in amounts)
+    if one_sided and "indicator" in layout.columns:
+        return None
     if "indicator" in layout.columns:
         agree = sum(1 for amount, sign in amounts if amount * sign > 0)
         disagree = sum(1 for amount, sign in amounts if amount * sign < 0)
         return -1 if disagree > agree else 1
-    if "amount" in layout.columns and account.account_type == Account.AccountType.CREDIT_CARD:
+    # A mention of expenses in any header explains a file of only positive
+    # amounts; with both signs present the column naming each row must say it.
+    spending = account.account_type == Account.AccountType.CREDIT_CARD or layout.lists_expenses(
+        None if one_sided else "description"
+    )
+    if "amount" in layout.columns and spending:
         positive = sum(1 for amount, _ in amounts if amount > 0)
         return -1 if positive > len(amounts) / 2 else 1
     return 1
 
 
-def _row_amount(layout: Layout, cells: list[str], convention: int | None) -> Decimal | None:
-    amount = _raw_amount(layout, cells)
+def _row_amount(layout: Layout, cells: list[str], convention: int | None, debits_negative: bool) -> Decimal | None:
+    amount = _raw_amount(layout, cells, debits_negative)
     if amount is None:
         return None
     if convention is not None:
@@ -98,19 +127,21 @@ def _row_amount(layout: Layout, cells: list[str], convention: int | None) -> Dec
     return abs(amount) * sign if sign else amount
 
 
-def _parse_row(layout: Layout, cells: list[str], convention: int | None) -> ParsedRow | str:
+def _parse_row(layout: Layout, cells: list[str], convention: int | None, debits_negative: bool) -> ParsedRow | str:
     """The row as a transaction, or the reason it can't be one."""
     raw_date = layout.cell(cells, "date")
     description = layout.cell(cells, "description") or next(
         (cells[index] for index in layout.description_fallbacks if cells[index]), ""
     )
-    transaction_date = parse_date(raw_date, layout.date_formats) if raw_date else None
+    transaction_date = layout.row_date(cells) if raw_date else None
     if not transaction_date or not description:
         return "missing or invalid date or description"
 
-    amount = _row_amount(layout, cells, convention)
+    amount = _row_amount(layout, cells, convention, debits_negative)
     if amount is None:
         return "invalid amount"
+    if abs(amount) >= _MAX_AMOUNT:
+        return "amount is too large"
 
     return ParsedRow(
         date=transaction_date,
@@ -139,11 +170,12 @@ def import_transactions_csv(account, file_obj) -> ImportResult:
         return result
     result.columns = layout.describe()
 
-    convention = _sign_convention(layout, account)
+    debits_negative = _debits_are_negative(layout)
+    convention = _sign_convention(layout, account, debits_negative)
     seen_rows = Counter()
     categorizer = Categorizer(account.owner)
     for line_num, cells in layout.rows:
-        row = _parse_row(layout, cells, convention)
+        row = _parse_row(layout, cells, convention, debits_negative)
         if isinstance(row, str):
             result.skip(f"line {line_num}: {row}")
             continue
