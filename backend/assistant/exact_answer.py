@@ -15,7 +15,16 @@ import pandas as pd
 from accounts.models import Account
 from budget.services.merchant import normalize_text
 
-from .finance_data import _LAST_N_RE, _MONTH_RE, apply_filter, load_transactions, money, parse_period, parse_question
+from .finance_data import (
+    _LAST_N_RE,
+    _MONTH_RE,
+    QuestionFilter,
+    apply_filter,
+    load_transactions,
+    money,
+    parse_period,
+    parse_question,
+)
 
 SOURCE_NOTE = "\n\n_Calculated directly from your records._"
 OTHER_CATEGORIES_SHOWN = 2
@@ -43,6 +52,13 @@ _TOP_WORDS = _FILLER | {
     "what", "whats", "s", "is", "was", "which", "where", "do", "did", "does", "biggest", "largest", "highest", "top", "most",
     "spending", "spend", "expense", "category", "on", "in", "for", "during", "go", "going", "overall",
 }  # fmt: skip
+_LARGEST_RE = re.compile(r"\b(?:biggest|largest|highest|most expensive)\b.*\b(?:expense|purchase|charge)\b")
+_LARGEST_WORDS = _FILLER | {
+    "what", "whats", "s", "is", "was", "which", "biggest", "largest", "highest", "most", "expensive", "single", "one",
+    "expense", "purchase", "charge", "in", "for", "during", "did", "make",
+}  # fmt: skip
+_WHICH_MONTH_RE = re.compile(r"\bspend more\b.*\bor\b")
+_WHICH_MONTH_WORDS = _FILLER | {"did", "spend", "more", "in", "or", "during"}
 _BALANCE_RE = re.compile(r"\bbalances?\b|\bhow much money do i have\b")
 _BALANCE_WORDS = _FILLER | {
     "what", "whats", "s", "is", "are", "current", "account", "accounts", "balance", "balances", "right", "now", "how",
@@ -130,6 +146,43 @@ def _top_category(df, found) -> str | None:
     return text
 
 
+def _largest_expense(df, found) -> str | None:
+    if found.categories or found.terms:
+        return None
+    found.direction, found.min_amount, found.max_amount = "out", None, None
+    matched = apply_filter(df, found)
+    if matched.empty:
+        return None
+    row = matched.loc[matched["amount"].idxmin()]
+    return (
+        f"Your largest single expense {_when(found, df)} was **${money(-row.amount)}** at {row.description} "
+        f"on {row.date:%Y-%m-%d}."
+    )
+
+
+def _which_month(df, text: str, today: date) -> str | None:
+    """ "Did I spend more in October or November 2026?" """
+    if not set(_words(_without_period(text)[0])) <= _WHICH_MONTH_WORDS:
+        return None
+    named = [(match[2], match[3]) for match in _MONTH_RE.finditer(text)]
+    relative = re.findall(r"\b(?:this|last) month\b", text)
+    if len(named) + len(relative) != 2:
+        return None
+    # A year said once covers both months.
+    shared_year = next((year for _, year in named if year), "")
+    periods = relative + [f"in {name} {year or shared_year}".strip() for name, year in named]
+    totals = []
+    for period in periods:
+        start, end, label = parse_period(period, today)
+        totals.append((label, -apply_filter(df, QuestionFilter(start=start, end=end, direction="out"))["amount"].sum()))
+    (more, high), (less, low) = sorted(totals, key=lambda item: -item[1])
+    if more == less:
+        return None
+    if round(high, 2) == round(low, 2):
+        return f"You spent the same in {more} and {less}: **${money(high)}**."
+    return f"You spent more in **{more}**: ${money(high)}, against ${money(low)} in {less} (${money(high - low)} more)."
+
+
 def exact_answer(user, question: str, previous_question: str = "", today: date | None = None) -> str | None:
     text = normalize_text(question)
     if _BALANCE_RE.search(text) and set(_words(text)) <= _BALANCE_WORDS:
@@ -137,20 +190,28 @@ def exact_answer(user, question: str, previous_question: str = "", today: date |
         return answer + SOURCE_NOTE if answer else None
 
     top, spent = _TOP_RE.search(text), _SPENT_RE.search(text)
-    if not top and not spent:
+    largest, which_month = _LARGEST_RE.search(text), _WHICH_MONTH_RE.search(text)
+    if not (top or spent or largest or which_month):
         return None
     rest, periods = _without_period(text)
-    if periods > 1 or _OPEN_ENDED_RE.search(text) or (top and not set(_words(rest)) <= _TOP_WORDS):
+    known = _TOP_WORDS if top else _LARGEST_WORDS if largest else None
+    if _OPEN_ENDED_RE.search(text) or (periods > 1 and not which_month) or (known and not set(_words(rest)) <= known):
         return None
     today = today or date.today()
     df = load_transactions(user)
     if df.empty or (df["amount"] >= 0).all():
         return None
+    if which_month:
+        answer = _which_month(df, text, today)
+        return answer + SOURCE_NOTE if answer else None
     found = parse_question(question, df, today)
     if bool(periods) != bool(found.start) or found.min_amount is not None or found.max_amount is not None:
         return None
     if previous_question and found.start is None and not found.terms:
         # Same rule as the model's context: a follow-up keeps the period.
         found.start, found.end, found.period = parse_period(normalize_text(previous_question), today)
-    answer = _top_category(df, found) if top else _spent(df, found, rest)
+    if top or largest:
+        answer = (_top_category if top else _largest_expense)(df, found)
+    else:
+        answer = _spent(df, found, rest)
     return answer + SOURCE_NOTE if answer else None

@@ -138,7 +138,7 @@ class ChatViewTests(TestCase):
         prompt = self.captured[0]["prompt"]
         self.assertIn("### Context", prompt)
         self.assertIn("- Checking (Checking): 2400.00 USD", prompt)
-        self.assertTrue(prompt.endswith("### Question\nWhat's my balance?"))
+        self.assertTrue(prompt.endswith("### Question\nIs my balance healthy?"))
 
     async def stream_with(self, handler):
         with fake_ollama(handler):
