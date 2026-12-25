@@ -160,9 +160,6 @@ export default function LoginPage() {
         <button type="button" className="btn" onClick={() => switchMode(isSignup ? "login" : "signup")}>
           {isSignup ? "Have an account? Sign in" : "New here? Create an account"}
         </button>
-        <p className="small muted" style={{ textAlign: "center" }}>
-          Everything runs on your machine. Your data never leaves it.
-        </p>
       </form>
     </div>
   );
