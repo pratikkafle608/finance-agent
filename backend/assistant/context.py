@@ -12,7 +12,7 @@ from market.services.analysis import analysis_flags, analyze_ticker, describe_an
 from market.services.ingest import get_or_create_symbol, ingest_symbol, refresh_quote
 from market.tasks import enqueue, summarize_news_task
 
-from .finance_data import build_finance_context
+from .finance_data import build_finance_context, finance_opening
 from .intent import FINANCIAL_ADVICE, MARKET, SEC_FILINGS
 
 logger = logging.getLogger(__name__)
@@ -185,6 +185,12 @@ def analysis_section(analyses) -> str:
         "Stock analysis (computed by the pandas and ta libraries from daily prices; "
         "these figures and readings are exact - copy them, don't recalculate):\n" + "\n".join(blocks)
     )
+
+
+def opening_context(user) -> str:
+    """How build_context starts for every signed-in finance question,
+    whatever is asked (see prime.py)."""
+    return f"{_account_balances(user)}\n\n{finance_opening(user)}"
 
 
 def build_context(

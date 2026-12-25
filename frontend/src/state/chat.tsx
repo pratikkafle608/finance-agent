@@ -13,6 +13,8 @@ export type ChatMessage = {
   analysis?: StockFacts[];
   /** Why the model's wording was replaced by the exact analysis, if it was. */
   corrected?: string[];
+  /** A saved answer to the same question about unchanged data. */
+  cached?: boolean;
   error?: string;
   status?: "thinking" | "answering" | "done";
 };
@@ -20,7 +22,8 @@ export type ChatMessage = {
 type ChatState = {
   messages: ChatMessage[];
   streaming: boolean;
-  send: (text: string) => void;
+  /** `fresh` asks the model again instead of reusing a saved answer. */
+  send: (text: string, fresh?: boolean) => void;
   stop: () => void;
   reset: () => void;
 };
@@ -67,7 +70,7 @@ export function ChatProvider({ userId, children }: { userId: number; children: R
   }, []);
 
   const send = useCallback(
-    (text: string) => {
+    (text: string, fresh = false) => {
       const question = text.trim();
       if (!question || controller.current) return;
 
@@ -94,7 +97,7 @@ export function ChatProvider({ userId, children }: { userId: number; children: R
         (event) => {
           switch (event.type) {
             case "meta":
-              patch(replyId, (m) => ({ ...m, intent: event.intent, tickers: event.tickers }));
+              patch(replyId, (m) => ({ ...m, intent: event.intent, tickers: event.tickers, cached: event.cached }));
               break;
             case "analysis":
               patch(replyId, (m) => ({ ...m, analysis: event.stocks }));
@@ -122,6 +125,7 @@ export function ChatProvider({ userId, children }: { userId: number; children: R
           }
         },
         abort.signal,
+        fresh,
       )
         .catch((error: unknown) => {
           const aborted = error instanceof DOMException && error.name === "AbortError";

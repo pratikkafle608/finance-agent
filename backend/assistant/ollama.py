@@ -15,10 +15,13 @@ logger = logging.getLogger(__name__)
 
 
 def model_fields(**options) -> dict:
+    loading = {"num_ctx": settings.OLLAMA_NUM_CTX}
+    if settings.OLLAMA_NUM_THREAD > 0:
+        loading["num_thread"] = settings.OLLAMA_NUM_THREAD
     return {
         "model": settings.OLLAMA_MODEL,
         "keep_alive": settings.OLLAMA_KEEP_ALIVE,
-        "options": {"num_ctx": settings.OLLAMA_NUM_CTX, **options},
+        "options": {**loading, **options},
     }
 
 

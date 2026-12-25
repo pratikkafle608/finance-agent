@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ArrowUp, Brain, ChartLine, ChartPie, ChevronDown, Square, Target, TriangleAlert, Wallet } from "lucide-react";
+import { primeChat } from "../api/chatStream";
 import { useChat, type ChatMessage } from "../state/chat";
 import { useAuth } from "../state/auth";
 import { INTENT_LABELS } from "../lib/format";
@@ -23,7 +24,7 @@ function ThinkingPanel({ message }: { message: ChatMessage }) {
     <details className="thinking">
       <summary>
         {active ? <span className="pulse-dot" aria-hidden /> : <Brain size={14} />}
-        {active ? "Reasoning over your data…" : `Thought for ${seconds ?? "a few"} seconds`}
+        {active ? "Reasoning over your data…" : message.cached ? "Reasoning" : `Thought for ${seconds ?? "a few"} seconds`}
         {message.thinking && <ChevronDown size={14} />}
       </summary>
       {message.thinking && <div className="thinking-body">{message.thinking}</div>}
@@ -60,7 +61,7 @@ function AnalysisFacts({ message }: { message: ChatMessage }) {
   );
 }
 
-function AssistantMessage({ message }: { message: ChatMessage }) {
+function AssistantMessage({ message, onAskAgain }: { message: ChatMessage; onAskAgain?: () => void }) {
   const label = message.intent ? INTENT_LABELS[message.intent] : undefined;
   const typing = message.status === "answering";
   return (
@@ -91,6 +92,16 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
           </div>
         ) : null}
         <AnalysisFacts message={message} />
+        {message.cached && message.status === "done" && (
+          <div className="muted small" style={{ marginTop: 8 }}>
+            Saved answer; your data hasn't changed since.{" "}
+            {onAskAgain && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onAskAgain}>
+                Ask again
+              </button>
+            )}
+          </div>
+        )}
         {message.error && (
           <div className="error-banner" role="alert" style={{ marginTop: message.content ? 10 : 0 }}>
             <TriangleAlert size={16} style={{ flex: "none", marginTop: 2 }} />
@@ -137,6 +148,8 @@ export default function ChatPage() {
 
   useEffect(() => textareaRef.current?.focus(), []);
 
+  useEffect(() => primeChat(), []);
+
   const submit = (text = draft) => {
     if (!text.trim() || streaming) return;
     stickToBottom.current = true;
@@ -182,13 +195,19 @@ export default function ChatPage() {
               </div>
             </div>
           ) : (
-            messages.map((m) =>
+            messages.map((m, i) =>
               m.role === "user" ? (
                 <div key={m.id} className="msg msg-user">
                   <div className="bubble">{m.content}</div>
                 </div>
               ) : (
-                <AssistantMessage key={m.id} message={m} />
+                <AssistantMessage
+                  key={m.id}
+                  message={m}
+                  onAskAgain={
+                    streaming || messages[i - 1]?.role !== "user" ? undefined : () => send(messages[i - 1].content, true)
+                  }
+                />
               ),
             )
           )}

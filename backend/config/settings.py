@@ -177,6 +177,8 @@ OLLAMA_NUM_PARALLEL = env.int("OLLAMA_NUM_PARALLEL", default=1)
 # One context window for every request: Ollama reloads the model when it
 # changes. 8192 tokens fits a full 300-row transaction context plus a reply.
 OLLAMA_NUM_CTX = env.int("OLLAMA_NUM_CTX", default=8192)
+# CPU threads for the model; 0 lets Ollama choose (one per physical core).
+OLLAMA_NUM_THREAD = env.int("OLLAMA_NUM_THREAD", default=0)
 # Seconds Ollama keeps the model loaded after a request; negative = forever.
 OLLAMA_KEEP_ALIVE = env.int("OLLAMA_KEEP_ALIVE", default=-1)
 # Users with at most this many transactions get every row in the assistant's
@@ -189,6 +191,9 @@ ASSISTANT_MAX_REPLY_TOKENS = env.int("ASSISTANT_MAX_REPLY_TOKENS", default=300)
 # Extra tokens a reasoning model (R1) may spend thinking before it answers;
 # Ollama counts them against the same limit as the reply.
 ASSISTANT_MAX_THINKING_TOKENS = env.int("ASSISTANT_MAX_THINKING_TOKENS", default=1024)
+# How long a finished answer is kept for the same question about the same,
+# unchanged data; 0 turns saved answers off.
+ASSISTANT_ANSWER_CACHE_SECONDS = env.int("ASSISTANT_ANSWER_CACHE_SECONDS", default=6 * 60 * 60)
 
 # Email (signup verification codes). The console backend only prints
 # messages to the backend log; point these at an SMTP server to send them.
