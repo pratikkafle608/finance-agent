@@ -133,7 +133,7 @@ class ChatViewTests(TestCase):
         await Account.objects.acreate(owner=user, name="Checking", current_balance=Decimal("2400"))
         await self.async_client.aforce_login(user)
         with fake_ollama(self.handler):
-            _, events = await self.chat({"message": "What's my balance?"})
+            _, events = await self.chat({"message": "Is my balance healthy?"})
         self.assertEqual(events[0], ("meta", {"intent": "account_balance", "tickers": []}))
         prompt = self.captured[0]["prompt"]
         self.assertIn("### Context", prompt)
